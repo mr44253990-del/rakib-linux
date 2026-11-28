@@ -32,6 +32,10 @@ android {
         // English only for v1 (all in-app text is English; the game-style
         // Bengali chat of the user is not part of the app UI).
         resourceConfigurations += listOf("en")
+
+        // Exposed to Diagnostics so the user can see the build-time value.
+        // (In Kotlin DSL this belongs in defaultConfig, not at android level.)
+        buildConfigField("boolean", "EXTRACT_NATIVE_LIBS", "true")
     }
 
     signingConfigs {
@@ -78,9 +82,6 @@ android {
         compose = true
         buildConfig = true
     }
-
-    // Exposed to Diagnostics so the user can see the build-time value.
-    buildConfigField("boolean", "EXTRACT_NATIVE_LIBS", "true")
 
     packaging {
         jniLibs {
