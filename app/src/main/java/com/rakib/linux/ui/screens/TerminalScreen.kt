@@ -92,7 +92,7 @@ fun TerminalScreen(viewModel: LinuxViewModel, exec: String?) {
         Box(modifier = Modifier.weight(1f)) {
             AndroidView(
                 factory = { ctx ->
-                    TerminalView(ctx).apply {
+                    TerminalView(ctx, null).apply {
                         setTerminalViewClient(SimpleViewClient())
                         session?.let { attachSession(it) }
                     }

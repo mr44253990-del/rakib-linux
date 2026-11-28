@@ -15,6 +15,7 @@ import com.rakib.linux.data.InstalledAppEntity
 import com.rakib.linux.engine.AppCatalog
 import com.rakib.linux.engine.DesktopParser
 import com.rakib.linux.engine.DistroCatalog
+import com.rakib.linux.engine.DistroDef
 import com.rakib.linux.engine.DownloadHelper
 import com.rakib.linux.engine.RootfsExtractor
 import com.rakib.linux.service.LinuxService
@@ -88,8 +89,8 @@ class LinuxViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 when (def.kind) {
-                    DistroCatalog.DistroDef.Kind.TARBALL -> downloadTarballThenSetup(def, catalogAppIds)
-                    DistroCatalog.DistroDef.Kind.OCI -> {
+                    DistroDef.Kind.TARBALL -> downloadTarballThenSetup(def, catalogAppIds)
+                    DistroDef.Kind.OCI -> {
                         _setup.value = SetupUiState("downloading", "Pulling ${def.name} from Docker Hub…")
                         enqueueSetupWorker(distroId)
                         waitForReadyThenInstallApps(distroId, catalogAppIds)
@@ -103,7 +104,7 @@ class LinuxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun downloadTarballThenSetup(
-        def: DistroCatalog.DistroDef,
+        def: DistroDef,
         catalogAppIds: List<String>
     ) {
         val tarball = proot.tarballFile(def.id)

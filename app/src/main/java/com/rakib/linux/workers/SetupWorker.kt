@@ -14,6 +14,7 @@ import com.rakib.linux.R
 import com.rakib.linux.RakibLinuxApp
 import com.rakib.linux.data.DistroEntity
 import com.rakib.linux.engine.DistroCatalog
+import com.rakib.linux.engine.DistroDef
 import com.rakib.linux.engine.OciClient
 import com.rakib.linux.engine.RootfsExtractor
 import java.io.File
@@ -72,7 +73,7 @@ class SetupWorker(
                 )
             )
             when (def.kind) {
-                DistroCatalog.DistroDef.Kind.TARBALL -> {
+                DistroDef.Kind.TARBALL -> {
                     val tarball = proot.tarballFile(distroId)
                     if (!tarball.exists()) throw IllegalStateException("Rootfs download not found — please retry the download.")
                     verifyTarball(def, tarball)
@@ -81,7 +82,7 @@ class SetupWorker(
                     )
                     RootfsExtractor.extractTarGz(tarball, rootfs)
                 }
-                DistroCatalog.DistroDef.Kind.OCI -> {
+                DistroDef.Kind.OCI -> {
                     db.distroDao().upsert(
                         DistroEntity(def.id, def.name, def.version, rootfs.absolutePath, "DOWNLOADING", statusMessage = "Pulling Debian image from Docker Hub…")
                     )
@@ -134,7 +135,7 @@ class SetupWorker(
 
     /** Verify the tarball against the directory's SHA256SUMS file
      *  (downloaded fresh — never a hard-coded hash from a blog). */
-    private suspend fun verifyTarball(def: DistroCatalog.DistroDef, tarball: File) {
+    private suspend fun verifyTarball(def: DistroDef, tarball: File) {
         val sumsUrl = def.sha256SumsUrl ?: return
         val fileName = def.tarballUrl!!.substringAfterLast("/")
         val sumsText = (URL(sumsUrl).openConnection() as java.net.HttpURLConnection).apply {

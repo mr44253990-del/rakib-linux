@@ -33,7 +33,7 @@ class SimpleSessionClient(
     override fun onBell(session: TerminalSession) {}
     override fun onColorsChanged(session: TerminalSession) {}
     override fun onTerminalCursorStateChange(state: Boolean) {}
-    override fun getTerminalCursorStyle(): Integer = Integer.valueOf(0)
+    override fun getTerminalCursorStyle(): Int = 0
     override fun logError(tag: String, message: String) { Log.e(tag, message) }
     override fun logWarn(tag: String, message: String) { Log.w(tag, message) }
     override fun logInfo(tag: String, message: String) { Log.i(tag, message) }
