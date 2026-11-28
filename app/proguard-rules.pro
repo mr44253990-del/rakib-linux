@@ -8,5 +8,11 @@
 -keep class com.termux.shared.** { *; }
 # Apache Commons Compress (loaded by name in places).
 -keep class org.apache.commons.compress.** { *; }
+# Commons Compress references optional codecs we never use (zstd, brotli,
+# XZ, ASM/pack200) — they are not on the classpath; silence R8 about them.
+-dontwarn com.github.luben.zstd.**
+-dontwarn org.brotli.**
+-dontwarn org.objectweb.asm.**
+-dontwarn org.tukaani.xz.**
 # WorkManager workers are instantiated by class name.
 -keep class com.rakib.linux.workers.** { *; }
