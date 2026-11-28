@@ -65,6 +65,17 @@ class SetupWorker(
         val rootfs = proot.rootfsDir(distroId)
         try {
             setProgress(workDataOf("stage" to "starting"))
+            // v1.1: proot MUST be proven working before touching the
+            // rootfs — a proot failure here used to surface later as a
+            // confusing generic error. Fail fast with the full detail.
+            val prootResult = proot.ensureProotInstalledDetailed()
+            if (!prootResult.success) {
+                val detail = prootResult.error ?: "proot could not be prepared"
+                db.diagnosticsDao().insert(
+                    com.rakib.linux.data.DiagnosticsEntity(kind = "proot", text = detail)
+                )
+                throw IllegalStateException(detail)
+            }
             db.distroDao().upsert(
                 DistroEntity(
                     id = def.id, name = def.name, version = def.version,
@@ -122,6 +133,14 @@ class SetupWorker(
             return Result.success()
         } catch (e: Exception) {
             Log.e("SetupWorker", "setup failed for $distroId", e)
+            try {
+                db.diagnosticsDao().insert(
+                    com.rakib.linux.data.DiagnosticsEntity(
+                        kind = "setup",
+                        text = "Setup failed for $distroId: ${e.message}\n${proot.collectDiagnostics()}"
+                    )
+                )
+            } catch (_: Exception) { }
             db.distroDao().upsert(
                 DistroEntity(
                     id = def.id, name = def.name, version = def.version,

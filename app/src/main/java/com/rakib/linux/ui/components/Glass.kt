@@ -21,12 +21,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -127,6 +139,19 @@ fun catalogIcon(key: String): ImageVector = when (key) {
     "audio" -> Icons.Default.AudioFile
     "doc" -> Icons.Default.Description
     "code" -> Icons.Default.Code
+    "mail" -> Icons.Default.Mail
+    "cube" -> Icons.Default.PhotoCamera
+    "photo" -> Icons.Default.PhotoCamera
+    "photos" -> Icons.Default.PhotoLibrary
+    "image" -> Icons.Default.Image
+    "video" -> Icons.Default.Videocam
+    "videoedit" -> Icons.Default.VideoLibrary
+    "pdf" -> Icons.Default.PictureAsPdf
+    "text" -> Icons.Default.TextFields
+    "ftp" -> Icons.Default.CloudUpload
+    "torrent" -> Icons.Default.Download
+    "terminal" -> Icons.Default.Terminal
+    "calc" -> Icons.Default.Calculate
     else -> Icons.Default.Apps
 }
 

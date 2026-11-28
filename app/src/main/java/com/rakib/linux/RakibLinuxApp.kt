@@ -11,7 +11,12 @@ import kotlin.concurrent.thread
 class RakibLinuxApp : Application() {
 
     val db: AppDatabase by lazy {
-        Room.databaseBuilder(this, AppDatabase::class.java, "rakib_linux.db").build()
+        // v2 adds history/diagnostics/recent tables. Destructive migration
+        // is acceptable: the irreplaceable data is the rootfs directory
+        // itself, not the Room rows (they are rebuilt by re-scanning).
+        Room.databaseBuilder(this, AppDatabase::class.java, "rakib_linux.db")
+            .fallbackToDestructiveMigration()
+            .build()
     }
     val prefs: PreferencesManager by lazy { PreferencesManager(this) }
     val prootManager: ProotManager by lazy { ProotManager(this) }

@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Home
@@ -42,6 +43,7 @@ import androidx.navigation.navArgument
 import com.rakib.linux.ui.LinuxViewModel
 import com.rakib.linux.ui.screens.AppsScreen
 import com.rakib.linux.ui.screens.DebImportScreen
+import com.rakib.linux.ui.screens.DiagnosticsScreen
 import com.rakib.linux.ui.screens.GuiScreen
 import com.rakib.linux.ui.screens.HomeScreen
 import com.rakib.linux.ui.screens.OnboardingScreen
@@ -59,6 +61,7 @@ private val DRAWER_ITEMS = listOf(
     DrawerEntry("gui", "GUI Desktop", Icons.Default.DesktopWindows),
     DrawerEntry("apps", "Apps", Icons.Default.Apps),
     DrawerEntry("import", "Import .deb", Icons.Default.FileDownload),
+    DrawerEntry("diagnostics", "Diagnostics", Icons.Default.BugReport),
     DrawerEntry("settings", "Settings", Icons.Default.Settings)
 )
 
@@ -131,11 +134,15 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.padding(padding)
                         ) {
                             composable("onboarding") {
-                                OnboardingScreen(viewModel) {
-                                    navController.navigate("home") {
-                                        popUpTo("onboarding") { inclusive = true }
-                                    }
-                                }
+                                OnboardingScreen(
+                                    viewModel,
+                                    onDone = {
+                                        navController.navigate("home") {
+                                            popUpTo("onboarding") { inclusive = true }
+                                        }
+                                    },
+                                    onOpenDiagnostics = { navController.navigate("diagnostics") }
+                                )
                             }
                             composable("home") {
                                 HomeScreen(
@@ -147,7 +154,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onOpenGui = { navController.navigate("gui") },
                                     onGoOnboarding = { navController.navigate("onboarding") },
-                                    onGoApps = { navController.navigate("apps") }
+                                    onGoApps = { navController.navigate("apps") },
+                                    onGoDiagnostics = { navController.navigate("diagnostics") },
+                                    onGoSettings = { navController.navigate("settings") }
                                 )
                             }
                             composable(
@@ -175,7 +184,13 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             composable("import") { DebImportScreen(viewModel) }
-                            composable("settings") { SettingsScreen(viewModel) }
+                            composable("diagnostics") { DiagnosticsScreen(viewModel) }
+                            composable("settings") {
+                                SettingsScreen(
+                                    viewModel,
+                                    onOpenDiagnostics = { navController.navigate("diagnostics") }
+                                )
+                            }
                         }
                     }
                 }

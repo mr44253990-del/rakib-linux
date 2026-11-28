@@ -58,38 +58,97 @@ object DistroCatalog {
 }
 
 /** One-tap app catalog shown during onboarding and on the Apps screen.
- *  Installed with apt inside Linux after the rootfs is ready. */
+ *  Installed with apt inside Linux after the rootfs is ready.
+ *
+ *  Every entry carries a real apt package name for Ubuntu 24.04 /
+ *  Debian 12 (arm64). [fallbackPackage] is tried when the first package
+ *  is unavailable on the chosen distro, so a wrong name never fails the
+ *  whole install. [estSizeMb] is a rough download+install estimate used
+ *  for the "selected apps ~X MB" counter in onboarding. CLI-only tools
+ *  set [terminal] so they open in the Terminal tab instead of the GUI.
+ */
 data class CatalogApp(
     val id: String,
     val name: String,
     val packageName: String, // apt package (Ubuntu/Debian)
+    val fallbackPackage: String? = null,
     val category: String,
     val description: String,
     /** Material icon name used by the UI layer (no binary icon assets). */
     val iconKey: String,
-    val accentColor: Long
+    val accentColor: Long,
+    val estSizeMb: Int = 20,
+    val terminal: Boolean = false
 )
 
 object AppCatalog {
     val apps: List<CatalogApp> = listOf(
-        CatalogApp("firefox", "Firefox", "firefox", "Browser",
-            "Full desktop web browser", "web", 0xFFFF7139),
-        CatalogApp("chromium", "Chromium", "chromium-browser", "Browser",
-            "Open-source Chromium browser", "public", 0xFF4285F4),
-        CatalogApp("gimp", "GIMP", "gimp", "Graphics",
-            "Image editor — Photoshop-class, free", "brush", 0xFF8B5CF6),
-        CatalogApp("inkscape", "Inkscape", "inkscape", "Graphics",
-            "Vector graphics editor (SVG)", "draw", 0xFF06B6D4),
-        CatalogApp("vlc", "VLC", "vlc", "Audio & Video",
-            "Plays almost any video/audio file", "movie", 0xFFF97316),
-        CatalogApp("audacity", "Audacity", "audacity", "Audio & Video",
-            "Audio recorder & editor", "audio", 0xFF22C55E),
-        CatalogApp("libreoffice", "LibreOffice", "libreoffice", "Office",
-            "Writer, Calc, Impress — full office suite", "doc", 0xFF3B82F6),
-        CatalogApp("vscode", "VS Code", "code", "Development",
-            "Code editor (needs Microsoft repo on Ubuntu; apt package on Debian may differ — installer falls back gracefully)",
-            "code", 0xFF007ACC)
+        // --- Browsers ---
+        CatalogApp("firefox", "Firefox", "firefox", null, "Browser",
+            "Full desktop web browser", "web", 0xFFFF7139, 90),
+        CatalogApp("chromium", "Chromium", "chromium-browser", "chromium", "Browser",
+            "Open-source Chromium browser", "public", 0xFF4285F4, 110),
+        CatalogApp("thunderbird", "Thunderbird", "thunderbird", null, "Browser",
+            "Email, calendar & contacts", "mail", 0xFF0A84FF, 70),
+        // --- Graphics ---
+        CatalogApp("gimp", "GIMP", "gimp", null, "Graphics",
+            "Image editor — Photoshop-class, free", "brush", 0xFF8B5CF6, 120),
+        CatalogApp("inkscape", "Inkscape", "inkscape", null, "Graphics",
+            "Vector graphics editor (SVG)", "draw", 0xFF06B6D4, 80),
+        CatalogApp("krita", "Krita", "krita", null, "Graphics",
+            "Digital painting & illustration", "brush", 0xFFFF6B9D, 110),
+        CatalogApp("blender", "Blender", "blender", null, "Graphics",
+            "3D modelling, animation & rendering", "cube", 0xFFEA7600, 180),
+        CatalogApp("darktable", "Darktable", "darktable", null, "Graphics",
+            "RAW photo editor & darkroom", "photo", 0xFF64748B, 70),
+        CatalogApp("shotwell", "Shotwell", "shotwell", null, "Graphics",
+            "Photo manager & organiser", "photos", 0xFF38BDF8, 15),
+        CatalogApp("eog", "Eye of GNOME", "eog", null, "Graphics",
+            "Fast image viewer", "image", 0xFF22D3EE, 8),
+        // --- Audio & Video ---
+        CatalogApp("vlc", "VLC", "vlc", null, "Audio & Video",
+            "Plays almost any video/audio file", "movie", 0xFFF97316, 40),
+        CatalogApp("audacity", "Audacity", "audacity", null, "Audio & Video",
+            "Audio recorder & editor", "audio", 0xFF22C55E, 50),
+        CatalogApp("obs", "OBS Studio", "obs-studio", null, "Audio & Video",
+            "Screen recording & live streaming", "video", 0xFF4752C4, 90),
+        CatalogApp("kdenlive", "Kdenlive", "kdenlive", null, "Audio & Video",
+            "Video editor — multi-track, effects", "videoedit", 0xFF0EA5E9, 120),
+        // --- Office & Documents ---
+        CatalogApp("libreoffice", "LibreOffice", "libreoffice", null, "Office",
+            "Writer, Calc, Impress — full office suite", "doc", 0xFF3B82F6, 250),
+        CatalogApp("evince", "Evince", "evince", null, "Office",
+            "PDF & document viewer", "pdf", 0xFFEF4444, 12),
+        CatalogApp("gedit", "Gedit", "gedit", null, "Office",
+            "Simple text editor", "text", 0xFF94A3B8, 10),
+        // --- Internet ---
+        CatalogApp("filezilla", "FileZilla", "filezilla", null, "Internet",
+            "FTP / SFTP file transfer", "ftp", 0xFFDC2626, 20),
+        CatalogApp("qbittorrent", "qBittorrent", "qbittorrent", null, "Internet",
+            "Torrent downloader", "torrent", 0xFF3B82F6, 30),
+        // --- Development ---
+        CatalogApp("vscode", "VS Code", "code", null, "Development",
+            "Code editor (adds Microsoft repo on Ubuntu if needed; installer falls back gracefully)",
+            "code", 0xFF007ACC, 90),
+        CatalogApp("python3", "Python 3", "python3", null, "Development",
+            "Python interpreter & pip", "code", 0xFF3776AB, 30, terminal = true),
+        CatalogApp("nodejs", "Node.js", "nodejs", null, "Development",
+            "JavaScript runtime & npm", "code", 0xFF339933, 35, terminal = true),
+        CatalogApp("git", "Git", "git", null, "Development",
+            "Version control", "code", 0xFFF05033, 15, terminal = true),
+        CatalogApp("neovim", "Neovim", "neovim", "vim", "Development",
+            "Modern terminal text editor", "terminal", 0xFF57A143, 12, terminal = true),
+        CatalogApp("geany", "Geany", "geany", null, "Development",
+            "Lightweight code editor (GUI)", "code", 0xFFF59E0B, 15),
+        // --- Utilities & System ---
+        CatalogApp("htop", "htop", "htop", null, "Utilities",
+            "Interactive process viewer", "terminal", 0xFF10B981, 2, terminal = true),
+        CatalogApp("gnome-calculator", "Calculator", "gnome-calculator", null, "Utilities",
+            "Desktop calculator", "calc", 0xFF8B5CF6, 8)
     )
+
+    val categories: List<String>
+        get() = apps.map { it.category }.distinct()
 
     fun byId(id: String): CatalogApp? = apps.firstOrNull { it.id == id }
 }

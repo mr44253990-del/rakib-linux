@@ -51,4 +51,33 @@ class PreferencesManager(context: Context) {
     var lastBackupAt: Long
         get() = prefs.getLong("last_backup_at", 0L)
         set(v) = prefs.edit { putLong("last_backup_at", v) }
+
+    // --- v1.1: proot setup state (so a failed setup can be resumed and
+    // diagnosed instead of silently starting over) ---
+
+    /** Bin dir that passed the proot test-run (filesDir/bin, cacheDir/bin
+     *  or codeCacheDir/bin). Null = not yet proven working. */
+    var prootBinDir: String?
+        get() = prefs.getString("proot_bin_dir", null)
+        set(v) = prefs.edit { putString("proot_bin_dir", v) }
+
+    /** Last detailed proot failure, for the Diagnostics screen. */
+    var lastProotError: String
+        get() = prefs.getString("proot_last_error", "") ?: ""
+        set(v) = prefs.edit { putString("proot_last_error", v) }
+
+    var lastProotCheckAt: Long
+        get() = prefs.getLong("proot_last_check_at", 0L)
+        set(v) = prefs.edit { putLong("proot_last_check_at", v) }
+
+    /** Catalog apps the user picked, as a comma-separated list — kept so
+     *  a failed/interrupted setup resumes with the same selection. */
+    var pendingAppIds: String
+        get() = prefs.getString("pending_app_ids", "") ?: ""
+        set(v) = prefs.edit { putString("pending_app_ids", v) }
+
+    /** Favourite catalog apps (by catalog id). */
+    var favoriteAppIds: Set<String>
+        get() = prefs.getStringSet("favorite_app_ids", emptySet()) ?: emptySet()
+        set(v) = prefs.edit { putStringSet("favorite_app_ids", v) }
 }

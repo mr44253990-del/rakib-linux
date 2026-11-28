@@ -13,8 +13,8 @@ android {
         applicationId = "com.rakib.linux"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         // ARM64 only — the only ABI Rakib Linux supports (proot + ARM64 rootfs).
         // This is the single biggest APK-size win after not bundling a rootfs.
@@ -107,6 +107,9 @@ dependencies {
 
     // tar.gz rootfs extraction (Ubuntu Base tarballs, OCI layers).
     implementation("org.apache.commons:commons-compress:1.26.2")
+    // XZ decompression for .deb fallback downloads (Termux proot .debs
+    // contain data.tar.xz; commons-compress needs xz-java on the classpath).
+    implementation("org.tukaani:xz:1.9")
 
     // Termux terminal libraries (GPLv3) via JitPack — real terminal UI + PTY.
     // See https://github.com/termux/termux-app/wiki/Termux-Libraries

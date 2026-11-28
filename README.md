@@ -16,6 +16,43 @@ installs, `.deb` import, and background downloads that survive leaving the app.
 > terminal in one small APK) has **not yet been tested on a physical device**
 > — v1.0.0 is a working build, not a device-verified one.
 
+## v1.1.0 — proot setup fix (2026-11-28)
+
+v1.0 failed on a real phone at the very first step: **"Setup failed — Could
+not prepare the proot engine."** The cause: v1.0 only copied proot from
+`nativeLibraryDir`, which is empty when the APK is installed with
+`extractNativeLibs=false`, and the failure was silent (generic message,
+no cause). v1.1 fixes it:
+
+- **Three proot sources, in order:** (1) `assets/proot/arm64/` bundled in
+  the APK (most reliable), (2) `nativeLibraryDir`, (3) SHA-256-verified
+  download of the official Termux proot/libtalloc/libandroid-shmem .debs.
+- **Every copy verified** (size + SHA-256; corrupt copies deleted and
+  retried), executable bit set with `File.setExecutable()` **and** `chmod
+  700` (result checked), installed into the first directory where it
+  actually runs (`filesDir/bin`, `cacheDir/bin`, `codeCacheDir/bin`).
+- **Real test-run:** `proot --version` with a timeout, retried with
+  `PROOT_NO_SECCOMP=1`; stdout/stderr/exit code are kept.
+- **No more generic errors:** the UI shows the exact step, file and
+  exception; a **Diagnostics & Repair** screen lists every attempt, the
+  native-lib directory, and the test output, with "Fix setup (reinstall
+  proot)" and "Copy diagnostics" buttons. Failures are also written to
+  the Room diagnostics table.
+- **Auto-setup on app open:** opening the app resumes an interrupted
+  setup (proot → download with % / speed / ETA → verify/extract → apt
+  update → install apps → Home), with a step checklist and Retry.
+- **Catalog: 8 → 27 apps** (Blender, Krita, OBS Studio, Thunderbird,
+  FileZilla, Python 3, Node.js, Git, Neovim, htop, qBittorrent, Gedit,
+  Evince, Eye of GNOME, Calculator, Kdenlive, Darktable, Shotwell,
+  Geany, …) with search, category filters, favorites, per-app fallback
+  apt packages and estimated sizes. New: distro switcher, storage
+  details per distro, download history, recently used apps, quick
+  actions on Home.
+- **Not device-tested:** the CI build is green, but on-device proot
+  execution / rootfs download / VNC still need a real-phone test — the
+  Diagnostics screen exists exactly so the next failure can be diagnosed
+  instead of guessed.
+
 ## Features
 
 - **Home + side drawer** — installed Linux apps with their real icons,

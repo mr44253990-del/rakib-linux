@@ -53,6 +53,37 @@ data class SessionEntity(
     val guiEnabled: Boolean = false
 )
 
+/** One download / install event (rootfs, catalog app, .deb, backup) —
+ *  shown in Settings as download history. */
+@Entity(tableName = "download_history")
+data class DownloadHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String, // rootfs | app | deb | backup
+    val label: String,
+    val detail: String,
+    val bytes: Long = 0L,
+    val state: String, // STARTED | DONE | FAILED
+    val at: Long = System.currentTimeMillis()
+)
+
+/** One diagnostics report (proot failure, setup failure) — the detailed
+ *  error text the Diagnostics screen shows and copies. */
+@Entity(tableName = "diagnostics")
+data class DiagnosticsEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val at: Long = System.currentTimeMillis(),
+    val kind: String, // proot | setup | download
+    val text: String
+)
+
+/** Recently used Linux app (by catalog/desktop id). */
+@Entity(tableName = "recent_apps")
+data class RecentAppEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val lastUsedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface DistroDao {
     @Query("SELECT * FROM distros ORDER BY name")
@@ -101,13 +132,55 @@ interface SessionDao {
     suspend fun upsert(session: SessionEntity)
 }
 
+@Dao
+interface DownloadHistoryDao {
+    @Query("SELECT * FROM download_history ORDER BY at DESC LIMIT 50")
+    fun getAll(): Flow<List<DownloadHistoryEntity>>
+
+    @Insert
+    suspend fun insert(entry: DownloadHistoryEntity)
+
+    @Query("DELETE FROM download_history WHERE at < :before")
+    suspend fun pruneBefore(before: Long)
+}
+
+@Dao
+interface DiagnosticsDao {
+    @Query("SELECT * FROM diagnostics ORDER BY at DESC LIMIT 20")
+    fun getAll(): Flow<List<DiagnosticsEntity>>
+
+    @Query("SELECT * FROM diagnostics ORDER BY at DESC LIMIT 1")
+    suspend fun getLatest(): DiagnosticsEntity?
+
+    @Insert
+    suspend fun insert(entry: DiagnosticsEntity)
+
+    @Query("DELETE FROM diagnostics")
+    suspend fun clear()
+}
+
+@Dao
+interface RecentAppDao {
+    @Query("SELECT * FROM recent_apps ORDER BY lastUsedAt DESC LIMIT 8")
+    fun getRecent(): Flow<List<RecentAppEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(app: RecentAppEntity)
+}
+
 @Database(
-    entities = [DistroEntity::class, InstalledAppEntity::class, SessionEntity::class],
-    version = 1,
+    entities = [
+        DistroEntity::class, InstalledAppEntity::class, SessionEntity::class,
+        DownloadHistoryEntity::class, DiagnosticsEntity::class, RecentAppEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun distroDao(): DistroDao
     abstract fun installedAppDao(): InstalledAppDao
     abstract fun sessionDao(): SessionDao
+    abstract fun downloadHistoryDao(): DownloadHistoryDao
+    abstract fun diagnosticsDao(): DiagnosticsDao
+    abstract fun recentAppDao(): RecentAppDao
 }

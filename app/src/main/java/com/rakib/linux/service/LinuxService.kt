@@ -129,17 +129,20 @@ class LinuxService : Service() {
         startForegroundWith("Installing apps…", "Preparing package lists")
         try {
             val proot = app.prootManager
-            val pkgs = appIds.mapNotNull { AppCatalog.byId(it)?.packageName }
-            if (pkgs.isEmpty()) {
+            val catalogApps = appIds.mapNotNull { AppCatalog.byId(it) }
+            if (catalogApps.isEmpty()) {
                 stopSelf(startId)
                 return
             }
+            // v1.1: every app is installed with its fallback package, so
+            // one unavailable package name never fails the whole batch.
             // VS Code needs Microsoft's repo on Ubuntu; handle it specially.
             val script = buildString {
-                append("set -e\n")
                 append("export DEBIAN_FRONTEND=noninteractive\n")
                 append("apt-get update\n")
-                for (pkg in pkgs) {
+                for (catalogApp in catalogApps) {
+                    val pkg = catalogApp.packageName
+                    val fallback = catalogApp.fallbackPackage
                     if (pkg == "code") {
                         append(
                             """
@@ -148,16 +151,18 @@ class LinuxService : Service() {
                               wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /usr/share/keyrings/microsoft.gpg || true
                               echo "deb [arch=arm64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/code stable main" > /etc/apt/sources.list.d/vscode.list || true
                               apt-get update || true
-                              apt-get install -y code || echo "VS Code install failed — see log"
+                              apt-get install -y code || echo "FAILED: code"
                             fi
                             """.trimIndent()
                         )
+                    } else if (fallback != null) {
+                        append("apt-get install -y $pkg || apt-get install -y $fallback || echo \"FAILED: $pkg\"\n")
                     } else {
                         append("apt-get install -y $pkg || echo \"FAILED: $pkg\"\n")
                     }
                 }
             }
-            updateNotification("Installing apps…", pkgs.joinToString(", "))
+            updateNotification("Installing apps…", catalogApps.joinToString(", ") { it.name })
             val result = proot.runShellInProot(distroId, script)
             Log.i(TAG, "apt install exit=${result.exitCode}")
             rescan(distroId)
