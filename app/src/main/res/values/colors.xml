@@ -1,0 +1,11 @@
+<resources>
+    <color name="rl_bg">#0B1020</color>
+    <color name="rl_surface">#141B33</color>
+    <color name="rl_surface2">#1B2444</color>
+    <color name="rl_accent">#38BDF8</color>
+    <color name="rl_accent2">#A78BFA</color>
+    <color name="rl_green">#34D399</color>
+    <color name="rl_text">#F1F5F9</color>
+    <color name="rl_muted">#94A3B8</color>
+    <color name="launcher_bg">#0B1020</color>
+</resources>

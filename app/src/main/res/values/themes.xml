@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.RakibLinux" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/rl_bg</item>
+        <item name="android:statusBarColor">@color/rl_bg</item>
+        <item name="android:navigationBarColor">@color/rl_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

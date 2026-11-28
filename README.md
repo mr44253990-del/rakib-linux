@@ -1,0 +1,106 @@
+# Rakib Linux
+
+**Full Linux on Android — no root needed.**
+
+Rakib Linux runs a real Ubuntu / Debian system on an unrooted Android phone:
+a bundled `proot` binary executes an official ARM64 rootfs from app-private
+storage, with a real terminal, a full XFCE desktop over TigerVNC, one-tap app
+installs, `.deb` import, and background downloads that survive leaving the app.
+
+> **Honest limits (read first):** this is `proot` (ptrace path translation),
+> not a VM and not real root. Docker, systemd, Snap/Flatpak, GPU acceleration
+> and USB hardware do **not** work. The VNC desktop is software-rendered.
+> Android 12+ may kill background proot processes (phantom-process limit);
+> the app mitigates this with a foreground service + wake lock, but cannot
+> fully prevent it. The integration (bundled proot + embedded VNC viewer +
+> terminal in one small APK) has **not yet been tested on a physical device**
+> — v1.0.0 is a working build, not a device-verified one.
+
+## Features
+
+- **Home + side drawer** — installed Linux apps with their real icons,
+  tap to open; sessions resume from the persisted rootfs (login state and
+  files survive app restarts; running processes do not — the desktop is
+  re-started on demand).
+- **First-run onboarding** — notification permission, distro picker
+  (Ubuntu 24.04 / 22.04 LTS, Debian 12), app catalog with icons
+  (Firefox, Chromium, GIMP, Inkscape, VLC, Audacity, LibreOffice, VS Code);
+  pick and they install automatically with `apt`.
+- **`.deb` import** — pick any ARM64 `.deb` via the Storage Access
+  Framework; installed with `apt install ./file.deb` (deps resolved),
+  `.desktop` files are parsed and the app appears on Home.
+- **Terminal** — real terminal UI using the Termux `terminal-view` /
+  `terminal-emulator` libraries (GPLv3), PTY attached to proot.
+- **GUI desktop** — TigerVNC + XFCE inside Linux (`vncserver :1`,
+  resolution from Settings, default 1280×720), shown with a built-in
+  minimal RFB viewer (tap = click, drag = move, two-finger tap =
+  right-click, on-screen keyboard). VNC is bound to loopback only with
+  `-SecurityTypes None`.
+- **Background downloads** — rootfs via the system `DownloadManager`
+  (survives app exit, built-in notification); extraction / install via
+  WorkManager + a `dataSync` foreground service with progress.
+- **Settings** — display / resolution / colour depth, auto-restart on boot,
+  wake lock, storage info, backup (whole rootfs as `.tar.gz`) and reset.
+- **Small APK** — arm64-v8a only, R8 minify + resource shrinking,
+  `resConfigs en`, no bundled rootfs, no heavy native libs.
+
+## Architecture
+
+```
+Android app (Kotlin + Jetpack Compose)
+  ├─ bundled proot 5.1.107 (Termux build, arm64) + libtalloc + libandroid-shmem
+  │    (shipped as native libs, copied to filesDir/bin/ at first run)
+  ├─ rootfs download on demand:
+  │    • Ubuntu 22.04/24.04 — official Ubuntu Base tarball, cdimage.ubuntu.com
+  │      (SHA-256 verified against the directory's SHA256SUMS file)
+  │    • Debian 12 — official OCI image debian:12 from Docker Hub (arm64),
+  │      layers SHA-256 verified, whiteouts honoured
+  ├─ proot --rootfs <filesDir/distros/<id>/rootfs> /bin/bash -l
+  ├─ GUI: apt install xfce4 + tigervnc → vncserver :1 → RFB viewer (localhost:5901)
+  ├─ persistence: Room (distros / installed_apps / sessions) + SharedPreferences
+  └─ downloads: DownloadManager + WorkManager + foreground service (dataSync)
+```
+
+Rootfs layout (app-private, no storage permission needed):
+
+```
+filesDir/
+  bin/proot, libtalloc.so.2, libandroid-shmem.so
+  distros/ubuntu-24.04/rootfs/   ← the Linux system (survives restarts)
+  debs/                          ← imported .deb files
+  icons/                         ← resolved .desktop icons for the launcher
+```
+
+## Build
+
+```bash
+./gradlew assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease   # signed when KEYSTORE_PATH + KEYSTORE_PASSWORD +
+                            # KEY_ALIAS + KEY_PASSWORD are set, else unsigned
+```
+
+GitHub Actions (`.github/workflows/android-apk.yml`) builds both APKs on
+every push to `main` (JDK 17 Temurin, Gradle cache) and uploads them as
+artifacts. Release signing uses the `ANDROID_KEYSTORE` (base64),
+`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` repository secrets.
+
+Requirements: JDK 17, Android SDK (compileSdk 34, minSdk 24, targetSdk 34).
+
+## What works / what is not yet verified
+
+| Area | Status |
+|---|---|
+| Gradle build in CI (debug + release APK) | ✅ verified by GitHub Actions |
+| proot binary runs Ubuntu/Debian userland | ✅ proven by Termux/UserLAnd/Andronix (same engine) |
+| Ubuntu Base tarball URLs + SHA-256 flow | ✅ URLs verified live 2026-11-28 |
+| Debian OCI pull | ⚠️ implemented, not device-tested |
+| Terminal (Termux libs via JitPack) | ⚠️ compiles; not device-tested |
+| VNC viewer (own minimal RFB client) | ⚠️ compiles; not device-tested |
+| On-device proot exec from app-private storage | ⚠️ **top prototype risk** — needs a real Android 13/14/15 arm64 device |
+| Background survival / phantom-process killing | ⚠️ mitigated, not measured |
+| Real-device FPS / install sizes | ❌ not measured |
+
+## Licence
+
+GPL-3.0 (the Termux terminal libraries are GPLv3, so the whole app is
+GPLv3). See `LICENSE`.
