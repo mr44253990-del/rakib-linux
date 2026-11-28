@@ -76,7 +76,7 @@ jobs:
           AAPT2=$(find "${ANDROID_HOME:-$HOME/Android/Sdk}" /opt/android-sdk /usr/lib/android-sdk "$HOME/Android/Sdk" -name aapt2 -type f 2>/dev/null | head -1 || true)
           if [ -n "$AAPT2" ]; then
             echo "--- manifest via $AAPT2 ---"
-            "$AAPT2" dump xmltree "$APK" AndroidManifest.xml > /tmp/manifest.txt
+            "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > /tmp/manifest.txt
             grep "extractNativeLibs" /tmp/manifest.txt
             grep "extractNativeLibs" /tmp/manifest.txt | grep -q "0xffffffff" || { echo "ERROR: extractNativeLibs is not true in the manifest"; exit 1; }
             "$AAPT2" dump badging "$APK" | grep "targetSdkVersion:'28'" || { echo "ERROR: targetSdkVersion is not 28"; exit 1; }
