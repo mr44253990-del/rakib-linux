@@ -78,7 +78,7 @@ jobs:
             echo "--- manifest via $AAPT2 ---"
             "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > /tmp/manifest.txt
             grep "extractNativeLibs" /tmp/manifest.txt
-            grep "extractNativeLibs" /tmp/manifest.txt | grep -q "0xffffffff" || { echo "ERROR: extractNativeLibs is not true in the manifest"; exit 1; }
+            grep "extractNativeLibs" /tmp/manifest.txt | grep -q "=true" || { echo "ERROR: extractNativeLibs is not true in the manifest"; exit 1; }
             "$AAPT2" dump badging "$APK" | grep "targetSdkVersion:'28'" || { echo "ERROR: targetSdkVersion is not 28"; exit 1; }
             echo "Manifest OK: extractNativeLibs=true, targetSdkVersion=28"
           else
