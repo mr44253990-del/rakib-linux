@@ -83,6 +83,15 @@ android {
         buildConfig = true
     }
 
+    lint {
+        // Deliberate (v1.2): targetSdk 28 is required so proot can exec
+        // from app storage (Android 10+ blocks it for targetSdk 29+).
+        // This APK is sideload-only and will never go on Google Play,
+        // so the Play target-API rule does not apply — silence just
+        // that one check instead of weakening the whole lint gate.
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     packaging {
         jniLibs {
             // v1.2: legacy packaging stores the .so files UNCOMPRESSED in
