@@ -25,7 +25,7 @@ data class DistroEntity(
 )
 
 /** One GUI/CLI app installed inside Linux, discovered by scanning
- *  /usr/share/applications/*.desktop inside the rootfs. */
+ *  /usr/share/applications/ desktop files inside the rootfs. */
 @Entity(tableName = "installed_apps")
 data class InstalledAppEntity(
     @PrimaryKey val id: String, // desktop file name without extension, or package name
