@@ -38,8 +38,47 @@ jobs:
             echo "No ANDROID_KEYSTORE secret — release APK will be unsigned."
           fi
 
+      # v1.2: the .deb extractor test downloads the real Termux .debs
+      # and asserts 3/3 files extract — the exact step that gave "0/3
+      # files" on the user's phone in v1.1. A failing test fails the build.
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Upload unit test results (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rakib-linux-unit-test-results
+          path: app/build/test-results/testDebugUnitTest/
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
+
+      # v1.2: verify the two packaging fixes in the built APK —
+      # extractNativeLibs=true in the merged manifest (aapt2) and the
+      # native libs + proot assets actually present (unzip -l). The
+      # libtalloc.so.2 SONAME file must be in lib/arm64-v8a/.
+      - name: Verify APK packaging (extractNativeLibs, native libs)
+        run: |
+          set -e
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          echo "--- native libs in APK ---"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libproot.so"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libtalloc.so.2"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libandroid-shmem.so"
+          echo "--- proot assets in APK ---"
+          unzip -l "$APK" | grep "assets/proot/arm64/proot"
+          AAPT2=$(find "${ANDROID_HOME:-$HOME/Android/Sdk}" /opt/android-sdk /usr/lib/android-sdk "$HOME/Android/Sdk" -name aapt2 -type f 2>/dev/null | head -1 || true)
+          if [ -n "$AAPT2" ]; then
+            echo "--- manifest via $AAPT2 ---"
+            "$AAPT2" dump xmltree "$APK" AndroidManifest.xml > /tmp/manifest.txt
+            grep "extractNativeLibs" /tmp/manifest.txt
+            grep "extractNativeLibs" /tmp/manifest.txt | grep -q "0xffffffff" || { echo "ERROR: extractNativeLibs is not true in the manifest"; exit 1; }
+            "$AAPT2" dump badging "$APK" | grep "targetSdkVersion:'28'" || { echo "ERROR: targetSdkVersion is not 28"; exit 1; }
+            echo "Manifest OK: extractNativeLibs=true, targetSdkVersion=28"
+          else
+            echo "::warning::aapt2 not found — manifest check skipped (unzip checks above still ran)"
+          fi
 
       - name: Build release APK
         env:

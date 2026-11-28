@@ -12,9 +12,17 @@ android {
     defaultConfig {
         applicationId = "com.rakib.linux"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        // v1.2: targetSdk 28 on purpose (Termux does the same). Android 10+
+        // blocks execve() of binaries in an app's writable app-data dir
+        // for apps targeting API 29+ (error=13, Permission denied) — the
+        // exact failure on the user's Infinix (Android 13). Target 28
+        // exempts the app from that rule, so the copied-binary fallback
+        // works again. Trade-off, stated honestly in the README: this APK
+        // is sideload-only and could not be published on Google Play
+        // (Play requires targetSdk 34). compileSdk stays 34.
+        targetSdk = 28
+        versionCode = 3
+        versionName = "1.2.0"
 
         // ARM64 only — the only ABI Rakib Linux supports (proot + ARM64 rootfs).
         // This is the single biggest APK-size win after not bundling a rootfs.
@@ -68,12 +76,20 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+
+    // Exposed to Diagnostics so the user can see the build-time value.
+    buildConfigField("boolean", "EXTRACT_NATIVE_LIBS", "true")
 
     packaging {
         jniLibs {
-            // Keep the bundled proot binary + its libs exactly as shipped.
-            useLegacyPackaging = false
+            // v1.2: legacy packaging stores the .so files UNCOMPRESSED in
+            // the APK, so the installer extracts them as real files into
+            // /data/app/<pkg>/lib/arm64. With useLegacyPackaging=false
+            // (the v1.0/v1.1 setting) they stay inside the APK and
+            // nativeLibraryDir is EMPTY on the device — the v1.0 failure.
+            useLegacyPackaging = true
         }
     }
 }
@@ -110,6 +126,9 @@ dependencies {
     // XZ decompression for .deb fallback downloads (Termux proot .debs
     // contain data.tar.xz; commons-compress needs xz-java on the classpath).
     implementation("org.tukaani:xz:1.9")
+
+    // Unit tests (DebExtractorTest downloads the real Termux .debs).
+    testImplementation("junit:junit:4.13.2")
 
     // Termux terminal libraries (GPLv3) via JitPack — real terminal UI + PTY.
     // See https://github.com/termux/termux-app/wiki/Termux-Libraries

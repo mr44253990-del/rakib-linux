@@ -59,10 +59,10 @@ fun DiagnosticsScreen(viewModel: LinuxViewModel) {
             Text("What was checked", color = Color.White, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
             MutedText(
-                "• proot sources: bundled assets → native libs → Termux download\n" +
-                    "• every copy verified by size / SHA-256\n" +
-                    "• proot --version test-run (with and without PROOT_NO_SECCOMP)\n" +
-                    "• executable bit via setExecutable + chmod 700"
+                "• exec strategies, in order: native lib direct → /system/bin/linker64 → copied binary → Termux download\n" +
+                    "• every copy verified by size / SHA-256; libtalloc must be named libtalloc.so.2 (proot's DT_NEEDED)\n" +
+                    "• proot --version test-run (with and without PROOT_NO_SECCOMP); the working strategy is remembered\n" +
+                    "• this build targets SDK 28 on purpose — Android 10+ blocks app-data exec for targetSdk 29+ (error=13)"
             )
         }
 

@@ -61,6 +61,31 @@ class PreferencesManager(context: Context) {
         get() = prefs.getString("proot_bin_dir", null)
         set(v) = prefs.edit { putString("proot_bin_dir", v) }
 
+    // --- v1.2: the exec strategy that passed `proot --version` ---
+    // mode = "native" | "linker64" | "copy"; path = proot binary;
+    // libDir = dir for LD_LIBRARY_PATH. All three must be set together.
+    var prootExecMode: String?
+        get() = prefs.getString("proot_exec_mode", null)
+        set(v) = prefs.edit { putString("proot_exec_mode", v) }
+
+    var prootExecPath: String?
+        get() = prefs.getString("proot_exec_path", null)
+        set(v) = prefs.edit { putString("proot_exec_path", v) }
+
+    var prootLibDir: String?
+        get() = prefs.getString("proot_lib_dir", null)
+        set(v) = prefs.edit { putString("proot_lib_dir", v) }
+
+    /** Forget every saved proot location (used by "Fix setup"). */
+    fun clearProotConfig() {
+        prefs.edit {
+            remove("proot_exec_mode")
+            remove("proot_exec_path")
+            remove("proot_lib_dir")
+            remove("proot_bin_dir")
+        }
+    }
+
     /** Last detailed proot failure, for the Diagnostics screen. */
     var lastProotError: String
         get() = prefs.getString("proot_last_error", "") ?: ""

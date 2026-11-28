@@ -48,8 +48,11 @@ fun TerminalScreen(viewModel: LinuxViewModel, exec: String?) {
             val distroId = app.prefs.selectedDistroId
             val rootfs = proot.rootfsDir(distroId)
             val args = proot.buildArgs(rootfs, listOf("/bin/bash", "-l"))
+            // v1.2: the executable is /system/bin/linker64 in linker64
+            // mode — buildArgs() already starts argv with it, and the
+            // TerminalSession shell path must match argv[0].
             TerminalSession(
-                proot.prootFile.absolutePath,
+                proot.launchArgv0(),
                 "/root",
                 args,
                 proot.prootEnv(),

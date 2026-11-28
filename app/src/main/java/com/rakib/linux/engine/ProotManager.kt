@@ -3,17 +3,13 @@ package com.rakib.linux.engine
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.rakib.linux.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.archivers.ar.ArArchiveInputStream
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -27,24 +23,53 @@ import java.util.concurrent.TimeUnit
  * proot uses ptrace to fake chroot/root — no real root, no VM, no Docker,
  * no systemd. The rootfs is a plain directory; it survives app restarts.
  *
- * v1.1 fix — why v1.0 failed on a real phone ("Could not prepare the
- * proot engine"): v1.0 only looked in nativeLibraryDir. When the APK is
- * installed with extractNativeLibs=false (or the installer does not
- * extract .so files as files), nativeLibraryDir has no libproot.so to
- * copy, copyLib() silently returned, and the UI showed a generic error
- * with no cause. v1.1 tries three sources in order, verifies every copy,
- * test-runs the binary, and reports exactly what failed:
- *   1. assets/proot/arm64/ (AssetManager — always present in the APK)
- *   2. nativeLibraryDir (libproot.so / libtalloc.so / libandroid-shmem.so)
- *   3. Termux .deb download (packages.termux.dev, SHA-256 verified)
- * The binary is installed into the first directory where it actually
- * executes (filesDir/bin, then cacheDir/bin, then codeCacheDir/bin).
+ * v1.2 fix — the real cause of the on-device failure (Infinix X6836,
+ * Android 13, Diagnostics 2026-11-28):
+ *   "Cannot run program .../files/bin/proot: error=13, Permission denied"
+ *   in files/bin, cache/bin AND code_cache/bin, even though the file
+ *   existed, was the right size (259832 B) and executable=true.
+ * Two separate bugs combined:
+ *   1. Android 10+ blocks execve() of binaries in an app's *writable*
+ *      app-data directory for apps targeting API 29+ (the W^X rule).
+ *      Rakib Linux targeted SDK 34, so the copy-to-files/bin path could
+ *      never work on this phone — chmod +x does not help. Termux stays
+ *      on targetSdk 28 for exactly this reason, so v1.2 targets SDK 28
+ *      too (sideload only — Play Store would require 34).
+ *   2. nativeLibraryDir was EMPTY in the Diagnostics: the APK was built
+ *      with extractNativeLibs=false (AGP default for minSdk 23+), so the
+ *      .so files stayed inside the APK and were never extracted as files.
+ *      v1.0's only proot source was therefore broken too.
+ *   3. Even with extraction, proot's DT_NEEDED asks for "libtalloc.so.2"
+ *      (SONAME of libtalloc), but the jniLibs file was named
+ *      libtalloc.so — the linker would never find it. v1.2 ships the
+ *      file under its SONAME as well (jniLibs/arm64-v8a/libtalloc.so.2).
+ *
+ * v1.2 tries, in order (the first that passes `proot --version` wins and
+ * is remembered in prefs for next launch):
+ *   (a) native-direct: nativeLibraryDir/libproot.so executed directly.
+ *       /data/app/<pkg>/lib/arm64 is an exec-approved directory and the
+ *       file keeps the right SELinux context — this is the primary path.
+ *   (b) linker64: /system/bin/linker64 <native libproot.so> --version.
+ *       Running the dynamic linker directly needs only *read* access to
+ *       the binary, so it works even where execve on the file is denied.
+ *   (c) copy: assets (or native libs) copied to files/bin, cache/bin or
+ *       code_cache/bin and executed there. Works on this phone now that
+ *       targetSdk is 28.
+ *   (d) termux-download: Termux .debs downloaded (SHA-256 verified) and
+ *       extracted with the fixed manual ar parser in [DebExtractor],
+ *       then installed like (c).
  */
 class ProotManager(private val context: Context) {
 
     companion object {
         private const val TAG = "ProotManager"
         const val BIN_DIR_NAME = "bin"
+        const val LINKER64 = "/system/bin/linker64"
+
+        // Exec strategies, in try order.
+        const val MODE_NATIVE = "native"
+        const val MODE_LINKER64 = "linker64"
+        const val MODE_COPY = "copy"
 
         // SHA-256 of the bundled binaries (Termux proot 5.1.107.102,
         // libtalloc 2.5.0, libandroid-shmem 0.7). Assets are verified
@@ -83,26 +108,79 @@ class ProotManager(private val context: Context) {
         val prootPath: String?,
         val versionOutput: String?,
         val attempts: List<ProotAttempt>,
-        val error: String?
+        val error: String?,
+        /** Exec strategy that worked: native | linker64 | copy, or null. */
+        val strategy: String? = null
     )
+
+    /** How proot is launched on this device. */
+    data class ProotConfig(val mode: String, val binaryPath: String, val libDir: String)
 
     @Volatile
     var lastResult: ProotInstallResult? = null
         private set
 
-    /** The bin dir that passed the test-run, or filesDir/bin by default. */
-    val binDir: File
-        get() {
-            val saved = context.getSharedPreferences("rakib_linux_prefs", Context.MODE_PRIVATE)
-                .getString("proot_bin_dir", null)
-            if (saved != null) {
-                val f = File(saved)
-                if (f.exists()) return f
-            }
-            return File(context.filesDir, BIN_DIR_NAME)
-        }
+    private val prefs
+        get() = context.getSharedPreferences("rakib_linux_prefs", Context.MODE_PRIVATE)
 
-    val prootFile: File get() = File(binDir, "proot")
+    /** The config that passed `proot --version`, in memory (loaded from
+     *  prefs at construction). Null = not proven working yet. */
+    @Volatile
+    private var activeConfig: ProotConfig? = loadSavedConfig()
+
+    private fun loadSavedConfig(): ProotConfig? {
+        val mode = prefs.getString("proot_exec_mode", null) ?: return null
+        val path = prefs.getString("proot_exec_path", null) ?: return null
+        val libDir = prefs.getString("proot_lib_dir", null) ?: return null
+        if (!File(path).exists()) return null
+        return ProotConfig(mode, path, libDir)
+    }
+
+    private fun saveConfig(config: ProotConfig) {
+        activeConfig = config
+        try {
+            prefs.edit()
+                .putString("proot_exec_mode", config.mode)
+                .putString("proot_exec_path", config.binaryPath)
+                .putString("proot_lib_dir", config.libDir)
+                .putString("proot_bin_dir", config.libDir)
+                .putLong("proot_last_check_at", System.currentTimeMillis())
+                .apply()
+        } catch (_: Exception) { }
+    }
+
+    /** Forget the saved exec config (used by "Fix setup"). */
+    fun clearSavedConfig() {
+        activeConfig = null
+        try {
+            prefs.edit()
+                .remove("proot_exec_mode")
+                .remove("proot_exec_path")
+                .remove("proot_lib_dir")
+                .remove("proot_bin_dir")
+                .apply()
+        } catch (_: Exception) { }
+    }
+
+    /** Strategy that currently works on this device, if proven. */
+    fun activeStrategy(): String? = activeConfig?.mode
+
+    /** The bin/lib dir holding the working proot + libs (native lib dir
+     *  for native/linker64, files/bin etc. for copy mode). */
+    val binDir: File
+        get() = File(activeConfig?.libDir ?: File(context.filesDir, BIN_DIR_NAME).absolutePath)
+
+    /** The proot binary itself (not the launcher — see [launchArgv0]). */
+    val prootFile: File get() = File(activeConfig?.binaryPath ?: File(binDir, "proot").absolutePath)
+
+    /** argv[0] for spawning proot: /system/bin/linker64 in linker64 mode,
+     *  the proot binary itself in every other mode. */
+    fun launchArgv0(): String =
+        if (activeConfig?.mode == MODE_LINKER64) LINKER64 else prootFile.absolutePath
+
+    /** Prefix placed before the proot binary path in every argv. */
+    private fun launchPrefix(config: ProotConfig): List<String> =
+        if (config.mode == MODE_LINKER64) listOf(LINKER64) else emptyList()
 
     val distrosDir: File get() = File(context.filesDir, "distros")
     val downloadsDir: File get() = File(context.getExternalFilesDir(null), "downloads")
@@ -119,37 +197,98 @@ class ProotManager(private val context: Context) {
     )
 
     // ------------------------------------------------------------------
-    // Install (v1.1)
+    // Install (v1.2)
     // ------------------------------------------------------------------
 
     /** Backwards-compatible boolean wrapper. Prefer [ensureProotInstalledDetailed]. */
     fun ensureProotInstalled(): Boolean = ensureProotInstalledDetailed().success
 
-    /** Install proot from the first working source into the first
-     *  directory where it actually executes. Blocking: call off the
-     *  main thread (it downloads and runs processes). */
+    /** Prove proot runs on this device, trying native-direct, linker64,
+     *  copied binary, then the Termux download — in that order. Blocking:
+     *  call off the main thread (it downloads and runs processes). */
     fun ensureProotInstalledDetailed(): ProotInstallResult {
         val attempts = mutableListOf<ProotAttempt>()
 
-        // Fast path: a bin dir that already passed the test-run.
-        val savedDir = binDir
-        val savedProot = File(savedDir, "proot")
-        if (savedProot.exists() && savedProot.canExecute()) {
-            val test = testProot(savedDir)
+        // Fast path: the strategy that already passed the test-run.
+        loadSavedConfig()?.let { cfg ->
+            val test = testConfig(cfg)
             if (test.exitCode == 0) {
+                activeConfig = cfg
                 val ok = ProotInstallResult(
-                    true, savedDir.absolutePath, savedProot.absolutePath,
-                    test.output, listOf(ProotAttempt("cached", true, "Previously verified ${savedDir.absolutePath} — proot --version exit=0")),
-                    null
+                    true, cfg.libDir, cfg.binaryPath, test.output,
+                    listOf(ProotAttempt("saved-${cfg.mode}", true, "Previously verified ${cfg.binaryPath} — proot --version exit=0: ${test.output.trim().take(120)}")),
+                    null, cfg.mode
                 )
                 lastResult = ok
                 return ok
             }
-            attempts += ProotAttempt("cached", false, "Saved bin dir failed re-test: ${test.error ?: test.output}")
+            attempts += ProotAttempt("saved-${cfg.mode}", false, "Saved ${cfg.mode} config failed re-test: ${test.error ?: test.output}")
+            clearSavedConfig()
         }
 
-        val sources = listOf("assets", "native-libs", "termux-download")
-        for (source in sources) {
+        val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
+        val nativeProot = File(nativeLibDir, "libproot.so")
+        val nativeTalloc2 = File(nativeLibDir, "libtalloc.so.2")
+
+        // (a) Native direct — exec the extracted .so straight from
+        // /data/app/<pkg>/lib/arm64 (exec-approved, correct SELinux
+        // context). Needs libtalloc.so.2 under its SONAME in the same dir.
+        if (nativeProot.exists()) {
+            if (!nativeTalloc2.exists()) {
+                attempts += ProotAttempt(
+                    "native-direct", false,
+                    "libproot.so is present but libtalloc.so.2 is NOT in ${nativeLibDir.absolutePath} — " +
+                        "proot's DT_NEEDED asks for libtalloc.so.2 by that exact name, so the linker would fail. " +
+                        "This APK was built without the SONAME file; falling through to linker64."
+                )
+            }
+            val cfg = ProotConfig(MODE_NATIVE, nativeProot.absolutePath, nativeLibDir.absolutePath)
+            val test = testConfig(cfg)
+            if (test.exitCode == 0) {
+                saveConfig(cfg)
+                val ok = ProotInstallResult(
+                    true, cfg.libDir, cfg.binaryPath, test.output, attempts +
+                        ProotAttempt("native-direct", true, "proot --version exit=0: ${test.output.trim().take(120)}"),
+                    null, MODE_NATIVE
+                )
+                lastResult = ok
+                return ok
+            }
+            attempts += ProotAttempt("native-direct", false, "Direct exec failed: ${test.error ?: "exit=${test.exitCode}"} out=${test.output.take(200)}")
+        } else {
+            attempts += ProotAttempt(
+                "native-direct", false,
+                "Native lib missing: ${nativeProot.absolutePath} — the installer did not extract .so files " +
+                    "(extractNativeLibs is off in this build, or the installer skipped extraction)."
+            )
+        }
+
+        // (b) linker64 — run the dynamic linker directly on the native
+        // lib. Needs only *read* access to the binary, so it works even
+        // where execve on the file itself is denied.
+        val linker = File(LINKER64)
+        if (nativeProot.exists() && linker.exists()) {
+            val cfg = ProotConfig(MODE_LINKER64, nativeProot.absolutePath, nativeLibDir.absolutePath)
+            val test = testConfig(cfg)
+            if (test.exitCode == 0) {
+                saveConfig(cfg)
+                val ok = ProotInstallResult(
+                    true, cfg.libDir, cfg.binaryPath, test.output, attempts +
+                        ProotAttempt("linker64", true, "linker64 proot --version exit=0: ${test.output.trim().take(120)}"),
+                    null, MODE_LINKER64
+                )
+                lastResult = ok
+                return ok
+            }
+            attempts += ProotAttempt("linker64", false, "linker64 run failed: ${test.error ?: "exit=${test.exitCode}"} out=${test.output.take(200)}")
+        } else if (!linker.exists()) {
+            attempts += ProotAttempt("linker64", false, "No system linker at $LINKER64 on this device.")
+        }
+
+        // (c) Copy — assets, then native libs, staged into files/bin,
+        // cache/bin, code_cache/bin. Works now that the app targets SDK
+        // 28 (Android 10+ only blocks app-data exec for targetSdk 29+).
+        for (source in listOf("assets", "native-libs")) {
             val staged = try {
                 stageSource(source)
             } catch (e: Exception) {
@@ -167,14 +306,15 @@ class ProotManager(private val context: Context) {
                     }
                     val chmodOk = makeExecutable(dir)
                     detail.append(if (chmodOk) "chmod 700 ok; " else "chmod 700 FAILED; ")
-                    val test = testProot(dir)
+                    val cfg = ProotConfig(MODE_COPY, File(dir, "proot").absolutePath, dir.absolutePath)
+                    val test = testConfig(cfg)
                     if (test.exitCode == 0) {
                         detail.append("proot --version exit=0: ${test.output.trim().take(120)}")
                         attempts += ProotAttempt(source, true, detail.toString())
-                        saveBinDir(dir)
+                        saveConfig(cfg)
                         val ok = ProotInstallResult(
                             true, dir.absolutePath, File(dir, "proot").absolutePath,
-                            test.output, attempts.toList(), null
+                            test.output, attempts.toList(), null, MODE_COPY
                         )
                         lastResult = ok
                         return ok
@@ -189,12 +329,46 @@ class ProotManager(private val context: Context) {
             }
         }
 
+        // (d) Termux download fallback (fixed .deb extraction).
+        try {
+            val staged = stageSource("termux-download")
+            for (dir in candidateDirs()) {
+                try {
+                    dir.mkdirs()
+                    for ((name, stagedFile) in staged) {
+                        copyVerified(stagedFile, File(dir, name), null)
+                    }
+                    makeExecutable(dir)
+                    val cfg = ProotConfig(MODE_COPY, File(dir, "proot").absolutePath, dir.absolutePath)
+                    val test = testConfig(cfg)
+                    if (test.exitCode == 0) {
+                        attempts += ProotAttempt("termux-download", true, "Downloaded .debs extracted and proot --version exit=0 in ${dir.absolutePath}")
+                        saveConfig(cfg)
+                        val ok = ProotInstallResult(
+                            true, dir.absolutePath, File(dir, "proot").absolutePath,
+                            test.output, attempts.toList(), null, MODE_COPY
+                        )
+                        lastResult = ok
+                        return ok
+                    }
+                    attempts += ProotAttempt("termux-download", false, "Copied to ${dir.absolutePath} but test-run FAILED exit=${test.exitCode} err=${test.error ?: ""}")
+                } catch (e: Exception) {
+                    attempts += ProotAttempt("termux-download", false, "Install to ${dir.absolutePath} failed: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            attempts += ProotAttempt("termux-download", false, "Staging failed: ${e.message}")
+        }
+
         val error = buildString {
             append("proot could not be prepared on this device. ")
+            append("On this phone Android blocks running binaries from app storage (error=13, Permission denied) — ")
+            append("the app tried the extracted native library first, then the system linker, then a copied binary, ")
+            append("then a Termux download. See Diagnostics for each attempt, then tap Retry. ")
             append("Tried: ${attempts.joinToString(" | ") { "${it.source}: ${it.detail.take(160)}" }}")
         }
         saveLastError(error)
-        val failed = ProotInstallResult(false, null, null, null, attempts.toList(), error)
+        val failed = ProotInstallResult(false, null, null, null, attempts.toList(), error, null)
         lastResult = failed
         return failed
     }
@@ -248,7 +422,11 @@ class ProotManager(private val context: Context) {
             "native-libs" -> {
                 val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
                 val proot = stageFile(File(nativeLibDir, "libproot.so"), File(stage, "proot"))
-                val talloc = stageFile(File(nativeLibDir, "libtalloc.so"), File(stage, "libtalloc.so.2"))
+                // The native dir may hold libtalloc.so (wrong name for the
+                // linker) — stage it under its SONAME libtalloc.so.2.
+                val tallocSrc = File(nativeLibDir, "libtalloc.so.2").takeIf { it.exists() }
+                    ?: File(nativeLibDir, "libtalloc.so")
+                val talloc = stageFile(tallocSrc, File(stage, "libtalloc.so.2"))
                 val shmem = stageFile(File(nativeLibDir, "libandroid-shmem.so"), File(stage, "libandroid-shmem.so"))
                 mapOf("proot" to proot, "libtalloc.so.2" to talloc, "libandroid-shmem.so" to shmem)
             }
@@ -258,9 +436,9 @@ class ProotManager(private val context: Context) {
                 val tallocDeb = downloadVerified(DEB_TALLOC_URL, File(dl, "libtalloc.deb"), DEB_TALLOC_SHA)
                 val shmemDeb = downloadVerified(DEB_SHMEM_URL, File(dl, "libandroid-shmem.deb"), DEB_SHMEM_SHA)
                 val out = mutableMapOf<String, File>()
-                out.putAll(extractDeb(prootDeb, stage, mapOf("usr/bin/proot" to "proot")))
-                out.putAll(extractDeb(tallocDeb, stage, mapOf("usr/lib/libtalloc.so.2" to "libtalloc.so.2")))
-                out.putAll(extractDeb(shmemDeb, stage, mapOf("usr/lib/libandroid-shmem.so" to "libandroid-shmem.so")))
+                out.putAll(DebExtractor.extractDeb(prootDeb, stage, mapOf("usr/bin/proot" to "proot")))
+                out.putAll(DebExtractor.extractDeb(tallocDeb, stage, mapOf("usr/lib/libtalloc.so.2" to "libtalloc.so.2")))
+                out.putAll(DebExtractor.extractDeb(shmemDeb, stage, mapOf("usr/lib/libandroid-shmem.so" to "libandroid-shmem.so")))
                 if (out.size != 3) throw IllegalStateException("Termux .deb extraction gave ${out.size}/3 files")
                 out
             }
@@ -302,7 +480,7 @@ class ProotManager(private val context: Context) {
             connectTimeout = 30_000
             readTimeout = 60_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "RakibLinux/1.1")
+            setRequestProperty("User-Agent", "RakibLinux/1.2")
         }
         if (conn.responseCode != HttpURLConnection.HTTP_OK) {
             throw IllegalStateException("Download failed: $url -> HTTP ${conn.responseCode}")
@@ -315,41 +493,6 @@ class ProotManager(private val context: Context) {
             throw IllegalStateException("SHA-256 mismatch downloading $url — refusing corrupt file")
         }
         return dst
-    }
-
-    /** Extract wanted files from a .deb (ar archive holding data.tar.xz).
-     *  [wanted] maps the path inside the tar (without leading ./) to the
-     *  output file name. */
-    private fun extractDeb(deb: File, outDir: File, wanted: Map<String, String>): Map<String, File> {
-        val found = mutableMapOf<String, File>()
-        ArArchiveInputStream(BufferedInputStream(FileInputStream(deb))).use { ar ->
-            var entry = ar.nextEntry
-            while (entry != null) {
-                if (entry.name.startsWith("data.tar")) {
-                    val tarIn: InputStream = if (entry.name.endsWith(".xz")) {
-                        XZCompressorInputStream(ar)
-                    } else {
-                        ar
-                    }
-                    TarArchiveInputStream(tarIn).use { tar ->
-                        var tarEntry = tar.nextEntry
-                        while (tarEntry != null) {
-                            val clean = tarEntry.name.removePrefix("./")
-                            val outName = wanted[clean]
-                            if (outName != null && !tarEntry.isDirectory) {
-                                val outFile = File(outDir, outName)
-                                FileOutputStream(outFile).use { out -> tar.copyTo(out) }
-                                found[outName] = outFile
-                            }
-                            tarEntry = tar.nextEntry
-                        }
-                    }
-                    break
-                }
-                entry = ar.nextEntry
-            }
-        }
-        return found
     }
 
     /** chmod 700 + File.setExecutable on every file in a bin dir.
@@ -369,25 +512,26 @@ class ProotManager(private val context: Context) {
         return ok && File(dir, "proot").canExecute()
     }
 
-    /** Run `proot --version` with a timeout, capturing merged output.
-     *  Retries with PROOT_NO_SECCOMP=1 when the first run fails. */
-    fun testProot(dir: File): ProotTest {
-        val proot = File(dir, "proot")
-        if (!proot.exists()) {
-            return ProotTest(-1, "", false, "missing file: proot binary not found in ${dir.absolutePath}")
-        }
-        val first = runVersion(dir, withNoSeccomp = false)
-        if (first.exitCode == 0 && first.output.contains("proot", ignoreCase = true)) return first
-        val second = runVersion(dir, withNoSeccomp = true)
-        return second
+    /** Run `proot --version` for a given launch config, capturing merged
+     *  output. Retries with PROOT_NO_SECCOMP=1 when the first run fails.
+     *  Success is exit code 0 — the binary executed. */
+    fun testConfig(config: ProotConfig): ProotTest {
+        val first = runVersion(config, withNoSeccomp = false)
+        if (first.exitCode == 0) return first
+        return runVersion(config, withNoSeccomp = true)
     }
 
-    private fun runVersion(dir: File, withNoSeccomp: Boolean): ProotTest {
+    /** Backwards-compatible: test the copied binary in [dir]. */
+    fun testProot(dir: File): ProotTest =
+        testConfig(ProotConfig(MODE_COPY, File(dir, "proot").absolutePath, dir.absolutePath))
+
+    private fun runVersion(config: ProotConfig, withNoSeccomp: Boolean): ProotTest {
         return try {
-            val pb = ProcessBuilder(File(dir, "proot").absolutePath, "--version")
+            val argv = launchPrefix(config) + config.binaryPath + "--version"
+            val pb = ProcessBuilder(argv)
             pb.redirectErrorStream(true)
             val env = pb.environment()
-            env["LD_LIBRARY_PATH"] = dir.absolutePath
+            env["LD_LIBRARY_PATH"] = config.libDir
             if (withNoSeccomp) env["PROOT_NO_SECCOMP"] = "1"
             val process = pb.start()
             val output = StringBuilder()
@@ -413,19 +557,9 @@ class ProotManager(private val context: Context) {
         }
     }
 
-    private fun saveBinDir(dir: File) {
-        try {
-            context.getSharedPreferences("rakib_linux_prefs", Context.MODE_PRIVATE)
-                .edit().putString("proot_bin_dir", dir.absolutePath).apply()
-            context.getSharedPreferences("rakib_linux_prefs", Context.MODE_PRIVATE)
-                .edit().putLong("proot_last_check_at", System.currentTimeMillis()).apply()
-        } catch (_: Exception) { }
-    }
-
     private fun saveLastError(error: String) {
         try {
-            context.getSharedPreferences("rakib_linux_prefs", Context.MODE_PRIVATE)
-                .edit().putString("proot_last_error", error.take(2000)).apply()
+            prefs.edit().putString("proot_last_error", error.take(2000)).apply()
         } catch (_: Exception) { }
     }
 
@@ -436,11 +570,16 @@ class ProotManager(private val context: Context) {
         sb.appendLine("Rakib Linux diagnostics — ${java.util.Date()}")
         sb.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})")
         sb.appendLine("ABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
+        sb.appendLine("targetSdkVersion: ${context.applicationInfo.targetSdkVersion} (28 = app-data exec allowed, like Termux; 29+ blocks it)")
+        sb.appendLine("extractNativeLibs (build): ${BuildConfig.EXTRACT_NATIVE_LIBS}")
         sb.appendLine("Free space (filesDir): ${context.filesDir.freeSpace / 1024 / 1024} MB")
+        sb.appendLine("Active proot: mode=${activeConfig?.mode ?: "(none proven yet)"} path=${activeConfig?.binaryPath ?: "-"} libDir=${activeConfig?.libDir ?: "-"} launchArgv0=${if (activeConfig == null) "-" else launchArgv0()}")
+        sb.appendLine("System linker: $LINKER64 exists=${File(LINKER64).exists()}")
         sb.appendLine("Chosen bin dir: ${binDir.absolutePath}")
         sb.appendLine()
         sb.appendLine("nativeLibraryDir: ${context.applicationInfo.nativeLibraryDir}")
         listDir(File(context.applicationInfo.nativeLibraryDir), sb)
+        sb.appendLine("  libtalloc.so.2 present: ${File(context.applicationInfo.nativeLibraryDir, "libtalloc.so.2").exists()} (proot's DT_NEEDED needs this exact name)")
         sb.appendLine()
         sb.appendLine("assets/proot/arm64:")
         try {
@@ -456,7 +595,7 @@ class ProotManager(private val context: Context) {
         }
         sb.appendLine()
         lastResult?.let { r ->
-            sb.appendLine("Last proot check: success=${r.success}")
+            sb.appendLine("Last proot check: success=${r.success} strategy=${r.strategy ?: "-"}")
             r.attempts.forEach { sb.appendLine("  [${it.source}] ok=${it.ok} — ${it.detail.take(300)}") }
             r.versionOutput?.let { sb.appendLine("  proot --version: $it") }
             r.error?.let { sb.appendLine("  error: $it") }
@@ -493,13 +632,26 @@ class ProotManager(private val context: Context) {
     }
 
     // ------------------------------------------------------------------
-    // Running commands (unchanged from v1.0)
+    // Running commands
     // ------------------------------------------------------------------
+
+    /** Resolve the config to use for actually running proot. Prefers the
+     *  proven config; otherwise best-effort (native lib if present, else
+     *  the copied binary). */
+    private fun configForRun(): ProotConfig {
+        activeConfig?.let { return it }
+        val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
+        val nativeProot = File(nativeLibDir, "libproot.so")
+        if (nativeProot.exists()) return ProotConfig(MODE_NATIVE, nativeProot.absolutePath, nativeLibDir.absolutePath)
+        val dir = binDir
+        return ProotConfig(MODE_COPY, File(dir, "proot").absolutePath, dir.absolutePath)
+    }
 
     /** Environment for every proot child process. */
     fun prootEnv(extra: Map<String, String> = emptyMap()): Array<String> {
+        val libDir = configForRun().libDir
         val env = mutableMapOf(
-            "LD_LIBRARY_PATH" to binDir.absolutePath,
+            "LD_LIBRARY_PATH" to libDir,
             // Documented workaround when the kernel's seccomp filter blocks
             // the ptrace calls proot needs.
             "PROOT_NO_SECCOMP" to "1",
@@ -513,7 +665,8 @@ class ProotManager(private val context: Context) {
     }
 
     /**
-     * Build the proot argument vector (argv[0] is the proot path itself),
+     * Build the proot argument vector (argv[0] is the launch executable —
+     * /system/bin/linker64 in linker64 mode, the proot binary otherwise),
      * mirroring `proot-distro login`:
      *   proot --kill-on-exit --link2symlink --sysvipc
      *         --kernel-release=<host> -0 -r <rootfs> -w /root
@@ -521,11 +674,14 @@ class ProotManager(private val context: Context) {
      *         <guest command...>
      */
     fun buildArgs(rootfs: File, guestCommand: List<String>, extraBinds: List<Pair<String, String>> = emptyList()): Array<String> {
+        val cfg = configForRun()
         val kernelRelease = try {
             Build.VERSION.RELEASE ?: "5.15.0"
         } catch (_: Exception) { "5.15.0" }
-        val args = mutableListOf(
-            prootFile.absolutePath,
+        val args = mutableListOf<String>()
+        args += launchPrefix(cfg)
+        args += cfg.binaryPath
+        args += listOf(
             "--kill-on-exit",
             "--link2symlink",
             "--sysvipc",

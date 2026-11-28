@@ -122,7 +122,13 @@ class LinuxViewModel(application: Application) : AndroidViewModel(application) {
                 if (!prootResult.success) {
                     val detail = prootResult.error ?: "proot could not be prepared"
                     logDiagnostics("proot", detail)
-                    _setup.value = SetupUiState("error", "Setup failed at step 1 (proot engine).", -1f, 1, detail)
+                    _setup.value = SetupUiState(
+                        "error",
+                        "Setup failed at step 1 (proot engine). This phone blocks running binaries from app storage — " +
+                            "the app tried the native-library path, the system linker, a copied binary and a Termux download. " +
+                            "See Diagnostics for the exact failure, then tap Retry.",
+                        -1f, 1, detail
+                    )
                     return@launch
                 }
                 _setup.value = SetupUiState("proot", "proot ready: ${prootResult.versionOutput?.take(60) ?: ""}", 1f, 1)
@@ -173,7 +179,11 @@ class LinuxViewModel(application: Application) : AndroidViewModel(application) {
                     dir.listFiles()?.forEach { it.delete() }
                     dir.delete()
                 }
-                app.prefs.prootBinDir = null
+                // v1.2: also forget the saved exec strategy/path, so the
+                // next check tries native-direct first again instead of
+                // re-testing a stale cached bin dir.
+                app.prefs.clearProotConfig()
+                proot.clearSavedConfig()
                 val result = proot.ensureProotInstalledDetailed()
                 _diagnostics.value = proot.collectDiagnostics()
                 withContext(Dispatchers.Main) {

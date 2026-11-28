@@ -16,6 +16,55 @@ installs, `.deb` import, and background downloads that survive leaving the app.
 > terminal in one small APK) has **not yet been tested on a physical device**
 > — v1.0.0 is a working build, not a device-verified one.
 
+## v1.2.0 — the real proot cause, fixed (2026-11-28)
+
+v1.1 still failed on the user's real phone (Infinix X6836, Android 13).
+The Diagnostics screen proved it — this time with the exact cause:
+
+```
+Cannot run program ".../files/bin/proot": error=13, Permission denied
+```
+in `files/bin`, `cache/bin` **and** `code_cache/bin`, even though the file
+existed, had the right size (259832 B) and `executable=true`. And
+`nativeLibraryDir` was `(empty)`, and the Termux download gave "0/3 files".
+
+**Three separate bugs, all fixed in v1.2:**
+
+1. **App-data exec is banned for targetSdk 29+.** Android 10+ refuses
+   `execve()` of binaries in an app's writable data directory when the
+   app targets API 29+ — `chmod +x` does not help. v1.0/v1.1 targeted
+   SDK 34, so the copy-to-`files/bin` path could never work on this
+   phone. **v1.2 targets SDK 28** (Termux does the same, for exactly
+   this reason). Honest trade-off: this APK is **sideload-only** and
+   could not be published on Google Play (Play requires targetSdk 34).
+2. **nativeLibraryDir was empty.** The APK was built with
+   `extractNativeLibs=false` (AGP default), so the `.so` files stayed
+   inside the APK. v1.2 sets `android:extractNativeLibs="true"` in the
+   manifest **and** `packaging.jniLibs.useLegacyPackaging = true`, and CI
+   verifies both in the built APK (aapt2 manifest check + `unzip -l`).
+   The primary exec path is now **direct exec of the extracted
+   `libproot.so` from `/data/app/<pkg>/lib/arm64`** (exec-approved dir,
+   correct SELinux context), with **`/system/bin/linker64` as the
+   second path** (running the linker directly needs only *read* access
+   to the binary). The strategy that passes `proot --version` is
+   remembered in prefs.
+3. **libtalloc had the wrong file name.** proot's `DT_NEEDED` asks for
+   `libtalloc.so.2` (its SONAME, verified with `readelf -d`), but the
+   jniLibs file was named `libtalloc.so` — the linker would never find
+   it. v1.2 ships `jniLibs/arm64-v8a/libtalloc.so.2` as well.
+4. **Termux .deb extraction gave 0/3 files.** The v1.1 code nested an
+   XZ stream inside commons-compress's `ArArchiveInputStream` — fragile
+   across the ar entry boundary. v1.2 parses the `ar` container by hand
+   (`DebExtractor`: 60-byte member headers, slice out `data.tar.xz`,
+   decompress that file, walk the tar). A **unit test proves it**:
+   `DebExtractorTest` downloads the three real Termux .debs in CI and
+   asserts 3/3 files extract with matching SHA-256 (plus an offline
+   synthetic-.deb test). The test runs in CI before the APK builds.
+
+**Install note: uninstall v1.1 completely first (Uninstall, not just
+Clear data)** — v1.1 saved a `files/bin` path in prefs that no longer
+applies; a fresh install lets v1.2 pick the native-direct strategy.
+
 ## v1.1.0 — proot setup fix (2026-11-28)
 
 v1.0 failed on a real phone at the very first step: **"Setup failed — Could
@@ -121,7 +170,7 @@ every push to `main` (JDK 17 Temurin, Gradle cache) and uploads them as
 artifacts. Release signing uses the `ANDROID_KEYSTORE` (base64),
 `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` repository secrets.
 
-Requirements: JDK 17, Android SDK (compileSdk 34, minSdk 24, targetSdk 34).
+Requirements: JDK 17, Android SDK (compileSdk 34, minSdk 24, targetSdk 28 — see v1.2.0 note above).
 
 ## What works / what is not yet verified
 
