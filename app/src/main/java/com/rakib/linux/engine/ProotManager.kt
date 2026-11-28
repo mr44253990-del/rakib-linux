@@ -374,7 +374,7 @@ class ProotManager(private val context: Context) {
     fun testProot(dir: File): ProotTest {
         val proot = File(dir, "proot")
         if (!proot.exists()) {
-            return ProotTest(-1, "", "proot binary not found in ${dir.absolutePath}", false, "missing file")
+            return ProotTest(-1, "", false, "missing file: proot binary not found in ${dir.absolutePath}")
         }
         val first = runVersion(dir, withNoSeccomp = false)
         if (first.exitCode == 0 && first.output.contains("proot", ignoreCase = true)) return first
