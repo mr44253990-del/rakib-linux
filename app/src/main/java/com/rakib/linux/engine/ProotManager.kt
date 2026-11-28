@@ -41,8 +41,15 @@ import java.util.concurrent.TimeUnit
  *      v1.0's only proot source was therefore broken too.
  *   3. Even with extraction, proot's DT_NEEDED asks for "libtalloc.so.2"
  *      (SONAME of libtalloc), but the jniLibs file was named
- *      libtalloc.so — the linker would never find it. v1.2 ships the
- *      file under its SONAME as well (jniLibs/arm64-v8a/libtalloc.so.2).
+ *      libtalloc.so — the linker would never find it. Worse, AGP does
+ *      NOT package a jniLibs file named libtalloc.so.2 at all (only
+ *      *.so files land in lib/arm64-v8a/ — proven by the CI unzip -l
+ *      check in run 46102266823). So v1.2 stages libtalloc.so.2 from
+ *      assets into filesDir/bin at runtime and puts that dir FIRST on
+ *      LD_LIBRARY_PATH for the native/linker64 strategies
+ *      ("<binDir>:<nativeLibDir>") — the linker then finds the SONAME
+ *      file there, while the proot binary itself still executes from
+ *      the exec-approved native lib dir.
  *
  * v1.2 tries, in order (the first that passes `proot --version` wins and
  * is remembered in prefs for next launch):
@@ -127,6 +134,50 @@ class ProotManager(private val context: Context) {
      *  prefs at construction). Null = not proven working yet. */
     @Volatile
     private var activeConfig: ProotConfig? = loadSavedConfig()
+
+    /**
+     * Stage the SONAME libs (libtalloc.so.2, libandroid-shmem.so) from
+     * assets into filesDir/bin so the dynamic linker can find them.
+     * AGP does not package a jniLibs file named libtalloc.so.2 (only
+     * *.so), so the native/linker64 strategies would otherwise fail
+     * with "library not found" even though the binary executes.
+     * Returns the dir, or null when the assets are missing. Libs only
+     * need read permission — no exec bit, no noexec problem.
+     */
+    private fun prepareLibStageDir(): File? {
+        return try {
+            val dir = File(context.filesDir, BIN_DIR_NAME).apply { mkdirs() }
+            val stage = File(context.cacheDir, "proot-stage").apply { mkdirs() }
+            val talloc = stageAsset("proot/arm64/libtalloc.so.2", File(stage, "libtalloc.so.2"))
+            val shmem = stageAsset("proot/arm64/libandroid-shmem.so", File(stage, "libandroid-shmem.so"))
+            copyVerified(talloc, File(dir, "libtalloc.so.2"), SHA_TALLOC)
+            copyVerified(shmem, File(dir, "libandroid-shmem.so"), SHA_SHMEM)
+            dir
+        } catch (e: Exception) {
+            Log.w(TAG, "prepareLibStageDir failed", e)
+            null
+        }
+    }
+
+    /** filesDir/bin, but only when it actually holds libtalloc.so.2. */
+    private fun libStageDirIfReady(): File? {
+        val dir = File(context.filesDir, BIN_DIR_NAME)
+        val talloc = File(dir, "libtalloc.so.2")
+        return if (talloc.exists() && talloc.length() > 0) dir else null
+    }
+
+    /** LD_LIBRARY_PATH for a config. Native/linker64 put the staged
+     *  SONAME lib dir FIRST, then the native lib dir:
+     *  "<binDir>:<nativeLibDir>". Copy mode uses its bin dir alone. */
+    fun ldLibraryPath(config: ProotConfig): String {
+        return when (config.mode) {
+            MODE_NATIVE, MODE_LINKER64 -> {
+                val stage = libStageDirIfReady()
+                if (stage != null) "${stage.absolutePath}:${config.libDir}" else config.libDir
+            }
+            else -> config.libDir
+        }
+    }
 
     private fun loadSavedConfig(): ProotConfig? {
         val mode = prefs.getString("proot_exec_mode", null) ?: return null
@@ -226,6 +277,18 @@ class ProotManager(private val context: Context) {
             clearSavedConfig()
         }
 
+        // Stage the SONAME libs first: without libtalloc.so.2 on
+        // LD_LIBRARY_PATH the native/linker64 test-runs fail with
+        // "library not found" even when the binary itself executes.
+        val stagedLibDir = prepareLibStageDir()
+        if (stagedLibDir == null) {
+            attempts += ProotAttempt(
+                "lib-stage", false,
+                "Could not stage libtalloc.so.2 from assets into ${File(context.filesDir, BIN_DIR_NAME).absolutePath} — " +
+                    "native/linker64 runs will likely fail to load the library. Copy/Termux paths may still work."
+            )
+        }
+
         val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
         val nativeProot = File(nativeLibDir, "libproot.so")
         val nativeTalloc2 = File(nativeLibDir, "libtalloc.so.2")
@@ -235,11 +298,13 @@ class ProotManager(private val context: Context) {
         // context). Needs libtalloc.so.2 under its SONAME in the same dir.
         if (nativeProot.exists()) {
             if (!nativeTalloc2.exists()) {
+                // Expected: AGP does not package libtalloc.so.2 from
+                // jniLibs. The staged filesDir/bin copy (LD_LIBRARY_PATH
+                // first entry) covers it — this is informational only.
                 attempts += ProotAttempt(
-                    "native-direct", false,
-                    "libproot.so is present but libtalloc.so.2 is NOT in ${nativeLibDir.absolutePath} — " +
-                        "proot's DT_NEEDED asks for libtalloc.so.2 by that exact name, so the linker would fail. " +
-                        "This APK was built without the SONAME file; falling through to linker64."
+                    "native-direct-note", true,
+                    "libtalloc.so.2 is NOT in ${nativeLibDir.absolutePath} (AGP drops non-.so jniLibs files) — " +
+                        "using staged copy from filesDir/bin on LD_LIBRARY_PATH: staged=${libStageDirIfReady() != null}."
                 )
             }
             val cfg = ProotConfig(MODE_NATIVE, nativeProot.absolutePath, nativeLibDir.absolutePath)
@@ -537,7 +602,7 @@ class ProotManager(private val context: Context) {
             val pb = ProcessBuilder(argv)
             pb.redirectErrorStream(true)
             val env = pb.environment()
-            env["LD_LIBRARY_PATH"] = config.libDir
+            env["LD_LIBRARY_PATH"] = ldLibraryPath(config)
             if (withNoSeccomp) env["PROOT_NO_SECCOMP"] = "1"
             val process = pb.start()
             val output = StringBuilder()
@@ -585,7 +650,11 @@ class ProotManager(private val context: Context) {
         sb.appendLine()
         sb.appendLine("nativeLibraryDir: ${context.applicationInfo.nativeLibraryDir}")
         listDir(File(context.applicationInfo.nativeLibraryDir), sb)
-        sb.appendLine("  libtalloc.so.2 present: ${File(context.applicationInfo.nativeLibraryDir, "libtalloc.so.2").exists()} (proot's DT_NEEDED needs this exact name)")
+        sb.appendLine("  libtalloc.so.2 present: ${File(context.applicationInfo.nativeLibraryDir, "libtalloc.so.2").exists()} (AGP does not package this name from jniLibs — see staged lib dir below)")
+        val staged = File(context.filesDir, BIN_DIR_NAME)
+        sb.appendLine("staged lib dir: ${staged.absolutePath}")
+        listDir(staged, sb)
+        sb.appendLine("  libtalloc.so.2 staged: ${File(staged, "libtalloc.so.2").exists()} (LD_LIBRARY_PATH first entry for native/linker64)")
         sb.appendLine()
         sb.appendLine("assets/proot/arm64:")
         try {
@@ -655,9 +724,9 @@ class ProotManager(private val context: Context) {
 
     /** Environment for every proot child process. */
     fun prootEnv(extra: Map<String, String> = emptyMap()): Array<String> {
-        val libDir = configForRun().libDir
+        val cfg = configForRun()
         val env = mutableMapOf(
-            "LD_LIBRARY_PATH" to libDir,
+            "LD_LIBRARY_PATH" to ldLibraryPath(cfg),
             // Documented workaround when the kernel's seccomp filter blocks
             // the ptrace calls proot needs.
             "PROOT_NO_SECCOMP" to "1",

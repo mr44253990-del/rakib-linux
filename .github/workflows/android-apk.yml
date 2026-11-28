@@ -56,18 +56,23 @@ jobs:
 
       # v1.2: verify the two packaging fixes in the built APK —
       # extractNativeLibs=true in the merged manifest (aapt2) and the
-      # native libs + proot assets actually present (unzip -l). The
-      # libtalloc.so.2 SONAME file must be in lib/arm64-v8a/.
+      # native libs + proot assets actually present (unzip -l).
+      # NOTE: libtalloc.so.2 is deliberately NOT expected in
+      # lib/arm64-v8a/ — AGP only packages *.so from jniLibs. It is
+      # staged at runtime from assets/proot/arm64/libtalloc.so.2,
+      # which IS checked below.
       - name: Verify APK packaging (extractNativeLibs, native libs)
         run: |
           set -e
           APK=app/build/outputs/apk/debug/app-debug.apk
           echo "--- native libs in APK ---"
           unzip -l "$APK" | grep "lib/arm64-v8a/libproot.so"
-          unzip -l "$APK" | grep "lib/arm64-v8a/libtalloc.so.2"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libtalloc.so"
           unzip -l "$APK" | grep "lib/arm64-v8a/libandroid-shmem.so"
-          echo "--- proot assets in APK ---"
+          echo "--- proot assets in APK (incl. libtalloc.so.2, which AGP"
+          echo "--- does NOT package from jniLibs — only *.so lands in lib/) ---"
           unzip -l "$APK" | grep "assets/proot/arm64/proot"
+          unzip -l "$APK" | grep "assets/proot/arm64/libtalloc.so.2"
           AAPT2=$(find "${ANDROID_HOME:-$HOME/Android/Sdk}" /opt/android-sdk /usr/lib/android-sdk "$HOME/Android/Sdk" -name aapt2 -type f 2>/dev/null | head -1 || true)
           if [ -n "$AAPT2" ]; then
             echo "--- manifest via $AAPT2 ---"

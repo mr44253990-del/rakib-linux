@@ -51,7 +51,14 @@ existed, had the right size (259832 B) and `executable=true`. And
 3. **libtalloc had the wrong file name.** proot's `DT_NEEDED` asks for
    `libtalloc.so.2` (its SONAME, verified with `readelf -d`), but the
    jniLibs file was named `libtalloc.so` — the linker would never find
-   it. v1.2 ships `jniLibs/arm64-v8a/libtalloc.so.2` as well.
+   it. And AGP does **not** package a jniLibs file named
+   `libtalloc.so.2` at all (only `*.so` lands in `lib/arm64-v8a/` —
+   proven by the CI `unzip -l` check failing on it in run
+   46102266823). So v1.2 stages `libtalloc.so.2` from assets into
+   `filesDir/bin` at runtime and puts that dir **first** on
+   `LD_LIBRARY_PATH` for the native/linker64 strategies
+   (`<binDir>:<nativeLibDir>`), while the proot binary itself still
+   executes from the exec-approved native lib dir.
 4. **Termux .deb extraction gave 0/3 files.** Inspecting the real
    .debs showed the actual causes: the wanted paths were wrong —
    Termux stores files under the full prefix
