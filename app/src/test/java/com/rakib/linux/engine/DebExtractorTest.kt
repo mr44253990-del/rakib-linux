@@ -90,10 +90,13 @@ class DebExtractorTest {
             ProotManager.DEB_SHMEM_URL, File(tmp, "libandroid-shmem.deb"), ProotManager.DEB_SHMEM_SHA
         )
         val stage = File(tmp, "stage").apply { mkdirs() }
+        // Termux .debs carry the full prefix in the tar — plain
+        // usr/bin/... paths give 0/3 (the v1.1 bug, found 2026-11-28).
+        val prefix = "data/data/com.termux/files/"
         val out = mutableMapOf<String, File>()
-        out.putAll(DebExtractor.extractDeb(prootDeb, stage, mapOf("usr/bin/proot" to "proot")))
-        out.putAll(DebExtractor.extractDeb(tallocDeb, stage, mapOf("usr/lib/libtalloc.so.2" to "libtalloc.so.2")))
-        out.putAll(DebExtractor.extractDeb(shmemDeb, stage, mapOf("usr/lib/libandroid-shmem.so" to "libandroid-shmem.so")))
+        out.putAll(DebExtractor.extractDeb(prootDeb, stage, mapOf("${prefix}usr/bin/proot" to "proot")))
+        out.putAll(DebExtractor.extractDeb(tallocDeb, stage, mapOf("${prefix}usr/lib/libtalloc.so.2" to "libtalloc.so.2")))
+        out.putAll(DebExtractor.extractDeb(shmemDeb, stage, mapOf("${prefix}usr/lib/libandroid-shmem.so" to "libandroid-shmem.so")))
 
         assertEquals("Termux .deb extraction must give 3/3 files (was ${out.size}/3)", 3, out.size)
         val proot = out.getValue("proot")

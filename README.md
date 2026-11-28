@@ -52,14 +52,18 @@ existed, had the right size (259832 B) and `executable=true`. And
    `libtalloc.so.2` (its SONAME, verified with `readelf -d`), but the
    jniLibs file was named `libtalloc.so` — the linker would never find
    it. v1.2 ships `jniLibs/arm64-v8a/libtalloc.so.2` as well.
-4. **Termux .deb extraction gave 0/3 files.** The v1.1 code nested an
-   XZ stream inside commons-compress's `ArArchiveInputStream` — fragile
-   across the ar entry boundary. v1.2 parses the `ar` container by hand
+4. **Termux .deb extraction gave 0/3 files.** Inspecting the real
+   .debs showed the actual causes: the wanted paths were wrong —
+   Termux stores files under the full prefix
+   `data/data/com.termux/files/usr/...` (not `usr/...`) — and
+   `libtalloc.so.2` is a **symlink** to `libtalloc.so.2.5.0`, so copying
+   that entry yields 0 bytes. v1.2 parses the `ar` container by hand
    (`DebExtractor`: 60-byte member headers, slice out `data.tar.xz`,
-   decompress that file, walk the tar). A **unit test proves it**:
-   `DebExtractorTest` downloads the three real Termux .debs in CI and
-   asserts 3/3 files extract with matching SHA-256 (plus an offline
-   synthetic-.deb test). The test runs in CI before the APK builds.
+   decompress that file, walk the tar), uses the correct prefixed paths,
+   and resolves symlinks to the target file's bytes. A **unit test
+   proves it**: `DebExtractorTest` downloads the three real Termux .debs
+   in CI and asserts 3/3 files extract with matching SHA-256 (plus an
+   offline synthetic-.deb test). The test runs in CI before the APK builds.
 
 **Install note: uninstall v1.1 completely first (Uninstall, not just
 Clear data)** — v1.1 saved a `files/bin` path in prefs that no longer

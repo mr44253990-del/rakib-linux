@@ -435,10 +435,16 @@ class ProotManager(private val context: Context) {
                 val prootDeb = downloadVerified(DEB_PROOT_URL, File(dl, "proot.deb"), DEB_PROOT_SHA)
                 val tallocDeb = downloadVerified(DEB_TALLOC_URL, File(dl, "libtalloc.deb"), DEB_TALLOC_SHA)
                 val shmemDeb = downloadVerified(DEB_SHMEM_URL, File(dl, "libandroid-shmem.deb"), DEB_SHMEM_SHA)
+                // NOTE: Termux .debs carry the full Termux prefix in the
+                // tar (data/data/com.termux/files/usr/...) — the plain
+                // usr/bin/... paths gave 0/3 files in v1.1/v1.2-test.
+                // libtalloc.so.2 is a symlink to libtalloc.so.2.5.0;
+                // DebExtractor resolves it to the real file's bytes.
+                val termuxPrefix = "data/data/com.termux/files/"
                 val out = mutableMapOf<String, File>()
-                out.putAll(DebExtractor.extractDeb(prootDeb, stage, mapOf("usr/bin/proot" to "proot")))
-                out.putAll(DebExtractor.extractDeb(tallocDeb, stage, mapOf("usr/lib/libtalloc.so.2" to "libtalloc.so.2")))
-                out.putAll(DebExtractor.extractDeb(shmemDeb, stage, mapOf("usr/lib/libandroid-shmem.so" to "libandroid-shmem.so")))
+                out.putAll(DebExtractor.extractDeb(prootDeb, stage, mapOf("${termuxPrefix}usr/bin/proot" to "proot")))
+                out.putAll(DebExtractor.extractDeb(tallocDeb, stage, mapOf("${termuxPrefix}usr/lib/libtalloc.so.2" to "libtalloc.so.2")))
+                out.putAll(DebExtractor.extractDeb(shmemDeb, stage, mapOf("${termuxPrefix}usr/lib/libandroid-shmem.so" to "libandroid-shmem.so")))
                 if (out.size != 3) throw IllegalStateException("Termux .deb extraction gave ${out.size}/3 files")
                 out
             }

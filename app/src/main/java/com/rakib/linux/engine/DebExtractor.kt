@@ -16,41 +16,86 @@ import java.io.InputStream
  * A .deb is an `ar` archive with (usually) three members:
  *   debian-binary, control.tar.xz, data.tar.xz
  *
- * v1.1 used commons-compress [ArArchiveInputStream] and wrapped it in an
- * XZ stream — on the user's phone that produced 0/3 files ("Termux .deb
- * extraction gave 0/3 files"). The streaming nesting (ar entry boundary
- * vs. the XZ decoder's read-ahead) is fragile, so v1.2 parses the `ar`
- * container by hand instead: read the 60-byte member headers, slice out
- * the data.tar.* member's bytes into a temp file, decompress *that file*,
- * then walk the tar. No nested streams, no boundary guessing — every
- * step is a plain file read, and the unit test proves it against the
- * real Termux .debs.
+ * The v1.1 code used commons-compress ArArchiveInputStream with a nested
+ * XZ stream and produced 0/3 files on the user's phone. Inspecting the
+ * real .debs (2026-11-28) showed the actual causes were NOT the stream
+ * nesting but the wanted paths: Termux .debs store files under the full
+ * prefix `data/data/com.termux/files/usr/...` (not `usr/...`), and
+ * `libtalloc.so.2` is a symlink to `libtalloc.so.2.5.0`. v1.2 still
+ * parses the `ar` container by hand (60-byte member headers, slice out
+ * the data.tar.* member's bytes, decompress, walk the tar — no nested
+ * streams, no boundary guessing) AND uses the correct prefixed paths
+ * with symlink resolution. The unit test proves it against the real
+ * Termux .debs.
  */
 object DebExtractor {
 
     /** Extract wanted files from a .deb.
      *  [wanted] maps the path inside the tar (leading "./" ignored) to
-     *  the output file name. Returns the files actually written. */
+     *  the output file name. Returns the files actually written.
+     *
+     *  Two Termux facts the v1.1 paths got wrong (found by inspecting
+     *  the real .debs, 2026-11-28):
+     *  1. Paths carry the full Termux prefix, e.g.
+     *     `data/data/com.termux/files/usr/bin/proot` — NOT `usr/bin/proot`.
+     *  2. `libtalloc.so.2` is a SYMLINK to `libtalloc.so.2.5.0`, so
+     *     copying the entry itself yields 0 bytes. Symlinks are resolved
+     *     to the target file's content. */
     fun extractDeb(deb: File, outDir: File, wanted: Map<String, String>): Map<String, File> {
         val dataTar = extractDataTarBytes(deb)
             ?: throw IllegalStateException("No data.tar.* member found in ${deb.name} — not a valid .deb?")
         val normalized = wanted.mapKeys { normalizePath(it.key) }
-        val found = mutableMapOf<String, File>()
         outDir.mkdirs()
+
+        // Read the (small) data tar fully: regular files by path, plus
+        // symlink targets. .deb data tars are < 1 MB, so buffering is fine.
+        val files = mutableMapOf<String, ByteArray>()
+        val links = mutableMapOf<String, String>()
         openDataTar(dataTar).use { tar ->
             var entry = tar.nextEntry
             while (entry != null) {
                 val clean = normalizePath(entry.name)
-                val outName = normalized[clean]
-                if (outName != null && !entry.isDirectory) {
-                    val outFile = File(outDir, outName)
-                    FileOutputStream(outFile).use { out -> tar.copyTo(out) }
-                    found[outName] = outFile
+                if (!entry.isDirectory) {
+                    if (entry.isSymbolicLink) {
+                        links[clean] = entry.linkName
+                    } else {
+                        val bytes = tar.readBytes()
+                        files[clean] = bytes
+                    }
                 }
                 entry = tar.nextEntry
             }
         }
+
+        val found = mutableMapOf<String, File>()
+        for ((wantedPath, outName) in normalized) {
+            val bytes = resolveBytes(wantedPath, files, links)
+                ?: continue
+            val outFile = File(outDir, outName)
+            FileOutputStream(outFile).use { it.write(bytes) }
+            found[outName] = outFile
+        }
         return found
+    }
+
+    /** Resolve a tar path to bytes, following symlinks (relative links
+     *  resolve against the entry's directory). Returns null if missing. */
+    private fun resolveBytes(
+        path: String,
+        files: Map<String, ByteArray>,
+        links: Map<String, String>,
+        seen: Set<String> = emptySet()
+    ): ByteArray? {
+        if (path in seen) return null // symlink loop — refuse
+        files[path]?.let { return it }
+        val link = links[path] ?: return null
+        val target = if (link.startsWith("/")) {
+            normalizePath(link)
+        } else {
+            val dir = path.substringBeforeLast("/", "")
+            normalizePath(if (dir.isEmpty()) link else "$dir/$link")
+        }
+        return resolveBytes(target, files, links, seen + path)
     }
 
     /** Return the raw bytes of the data.tar.* member, or null. Exposed
